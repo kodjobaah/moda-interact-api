@@ -44,3 +44,19 @@ test("API-013 OpenAPI exposes only bounded installation-authenticated Recovery D
     assert.equal(json.includes(forbidden), false, forbidden);
   }
 });
+
+test("delivery contract is a separate GET-only resource with strict safe response fields", () => {
+  const spec = parse(readFileSync(new URL("../../../../../openapi/merchant-recovery-delivery-v1.yaml", import.meta.url), "utf8")) as {
+    security: Array<Record<string, unknown>>; paths: Record<string, Record<string, unknown>>;
+    components: { schemas: Record<string, { additionalProperties: boolean; properties: Record<string, { maxItems?: number }> }> };
+  };
+  assert.deepEqual(spec.security, [{ installationBearer: [], installationId: [] }]);
+  const path = "/v1/merchant/recoveries/{recoveryId}/delivery";
+  assert.deepEqual(Object.keys(spec.paths), [path]);
+  assert.deepEqual(Object.keys(spec.paths[path]!), ["get"]);
+  for (const name of ["DeliveryProjection", "Slot", "Attempt", "Credit"]) assert.equal(spec.components.schemas[name]?.additionalProperties, false);
+  assert.equal(spec.components.schemas.Slot?.properties.history?.maxItems, 100);
+  for (const field of ["providerFailureCode", "providerMessageId", "recipient", "shopId", "evidenceReference", "sourceKey"]) {
+    assert.equal(JSON.stringify(spec).includes(`"${field}"`), false, field);
+  }
+});

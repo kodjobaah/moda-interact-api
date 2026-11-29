@@ -1,0 +1,101 @@
+openapi: 3.1.0
+info:
+  title: Moda Interact Merchant Recovery Delivery
+  version: 1.0.0
+  description: >-
+    Tenant-owned, read-only evidence for the initial and follow-up logical slots.
+    Dates are recorded lower bounds, not promised execution times. A credit
+    restoration describes the historical ledger action, not current balance.
+    The existing recovery detail and outreach version-1 contracts are unchanged.
+security:
+  - installationBearer: []
+    installationId: []
+paths:
+  /v1/merchant/recoveries/{recoveryId}/delivery:
+    get:
+      operationId: readMerchantRecoveryDelivery
+      parameters:
+        - name: recoveryId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,191}$' }
+      responses:
+        '200':
+          description: Private, no-store; at most 100 physical attempts across both slots.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryProjection' }
+        '400': { description: Invalid path, body or query }
+        '401': { description: Invalid installation authentication }
+        '404': { description: Missing or foreign recovery }
+        '409': { description: Invalid or unbounded ownership evidence }
+        '500': { description: Internal read failure }
+components:
+  securitySchemes:
+    installationBearer: { type: http, scheme: bearer }
+    installationId: { type: apiKey, in: header, name: x-moda-installation-id }
+  schemas:
+    DeliveryProjection:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, recoveryId, initial, followUp]
+      properties:
+        schemaVersion: { type: integer, const: 1 }
+        recoveryId: { type: string, pattern: '^[A-Za-z0-9_-]{1,191}$' }
+        initial: { $ref: '#/components/schemas/Slot' }
+        followUp: { $ref: '#/components/schemas/Slot' }
+    Slot:
+      type: object
+      additionalProperties: false
+      required: [state, currentSequence, retryStatus, recordedNotBeforeAt, additionalAttemptsRecorded, additionalAttemptsRemaining, history]
+      properties:
+        state: { type: string, enum: [MISSING, CURRENT, CONFLICT] }
+        currentSequence: { type: [integer, 'null'], minimum: 1, maximum: 2147483647 }
+        retryStatus:
+          type: string
+          enum: [NONE, NOT_RECORDED, OUTCOME_UNKNOWN, RETRY_PREPARED, SUPERSEDED, CANCELLED, RECOVERY_CLOSED, CUSTOMER_RESPONDED, CONTACT_RESTRICTED, HUMAN_CONTROL, DO_NOT_RETRY, EXHAUSTED, CONFIGURATION_UNAVAILABLE, DISABLED_BY_CONFIG, REPAIR_REQUIRED, REVIEW_REQUIRED, COOLDOWN, AWAITING_REVALIDATION]
+        recordedNotBeforeAt:
+          type: [string, 'null']
+          format: date-time
+          description: Own recorded intent lower bound only. Current configuration, recipient restrictions and final eligibility may delay or prevent execution.
+        additionalAttemptsRecorded:
+          type: [integer, 'null']
+          minimum: 0
+          description: Physical additional attempts in validated lineage; includes prepared attempts, not a count of confirmed provider submissions.
+        additionalAttemptsRemaining:
+          type: [integer, 'null']
+          minimum: 0
+          description: Remaining configured lineage budget; null if configuration or lineage is unavailable. Not a promise of retries or funding.
+        history:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/Attempt' }
+    Attempt:
+      type: object
+      additionalProperties: false
+      required: [sequence, retry, initiatedBy, attemptStatus, deliveryState, sentAt, deliveredAt, readAt, failedAt, failureReason, credit]
+      properties:
+        sequence: { type: integer, minimum: 1, maximum: 2147483647 }
+        retry: { type: boolean }
+        initiatedBy: { type: [string, 'null'], enum: [HUMAN, AGENT, AUTOMATION, null] }
+        attemptStatus: { type: string, enum: [PENDING, WAITING_FOR_RESPONSE, ENGAGED, NO_RESPONSE, CAPACITY_BLOCKED, CANCELLED, FAILED] }
+        deliveryState:
+          type: string
+          enum: [NO_RECORDED_SUBMISSION, UNCONFIRMED, PROVIDER_ACCEPTED, DELIVERED, READ, FAILED]
+        sentAt: { type: [string, 'null'], format: date-time }
+        deliveredAt: { type: [string, 'null'], format: date-time }
+        readAt: { type: [string, 'null'], format: date-time }
+        failedAt: { type: [string, 'null'], format: date-time }
+        failureReason:
+          type: [string, 'null']
+          enum: [MARKETING_RESTRICTED, RECIPIENT_UNDELIVERABLE, MARKETING_OPT_OUT, SERVICE_CONFIGURATION, TEMPORARY_SERVICE_FAILURE, RATE_LIMITED, PERMANENT_FAILURE, OTHER_FAILURE, null]
+        credit: { $ref: '#/components/schemas/Credit' }
+    Credit:
+      type: object
+      additionalProperties: false
+      required: [state, compensatedAt]
+      properties:
+        state:
+          type: string
+          enum: [NOT_RECORDED, UNKNOWN, RESERVED, AMBIGUOUS, RELEASED, DEBIT_RECORDED, RESTORED_SPENDABLE, HELD_FOR_REFUND, HISTORICAL_ONLY]
+        compensatedAt: { type: [string, 'null'], format: date-time }

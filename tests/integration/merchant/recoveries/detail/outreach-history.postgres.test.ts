@@ -4,6 +4,7 @@ import test from "node:test";
 import { PrismaClient } from "@prisma/client";
 import { createRecoveryIdempotencyKey } from "@modainteract/moda-interact-shared/billing";
 import { MerchantRecoveryDetailService } from "../../../../../src/merchant/recoveries/detail/read.service.js";
+import { isRecoveryDeliveryProjection } from "../../../../../src/merchant/recoveries/detail/delivery-projection.js";
 import { isOutreachProjection } from "../../../../../src/merchant/recoveries/detail/outreach-projection.js";
 import { MerchantConversationControlService } from "../../../../../src/merchant/conversations/control/service.js";
 import { MerchantConversationMessageAdmissionService } from "../../../../../src/merchant/conversations/messages/admission.service.js";
@@ -85,6 +86,15 @@ test("Recovery outreach reads exact physical lineage and late receipts within th
     assert.equal(waiting.initial.history[0]?.retryDecision, "AFTER_COOLDOWN");
     assert.equal(waiting.initial.history[0]?.retryNotBeforeAt, due.toISOString());
     assert.equal(waiting.followUp.state, "MISSING");
+    const delivery = await read.delivery(principal, recovery.id);
+    assert.ok(delivery && isRecoveryDeliveryProjection(delivery));
+    assert.equal(delivery.initial.retryStatus, "AWAITING_REVALIDATION");
+    assert.equal(delivery.initial.recordedNotBeforeAt, due.toISOString());
+    assert.equal(delivery.initial.history[0]?.failureReason, "TEMPORARY_SERVICE_FAILURE");
+    assert.equal(delivery.initial.history[0]?.credit.state, "RESTORED_SPENDABLE");
+    assert.equal(delivery.initial.history[0]?.credit.compensatedAt, failedAt.toISOString());
+    assert.equal(await read.delivery(principal, foreign.id), null);
+    assert.doesNotMatch(JSON.stringify(delivery), /447700900001|wamid\.|131016/);
     const retry = await db.recoveryOutreachAttempt.create({ data: { id: `retry_${intent.id}`,
       checkoutRecoveryId: recovery.id, sequence: 3, trigger: "INITIAL", status: "PENDING", recipient,
       configuredOfferMode: "NONE" } });
@@ -93,6 +103,10 @@ test("Recovery outreach reads exact physical lineage and late receipts within th
     assert.equal(claimed?.initial.currentSequence, 3);
     assert.equal(claimed?.initial.history[0]?.retryDecision, "SUCCESSOR_CREATED");
     assert.equal(claimed?.initial.history[1]?.deliveryState, "NO_RECORDED_SUBMISSION");
+    const prepared = await read.delivery(principal, recovery.id);
+    assert.equal(prepared?.initial.retryStatus, "RETRY_PREPARED");
+    assert.equal(prepared?.initial.additionalAttemptsRecorded, 1);
+    assert.equal(prepared?.initial.history[0]?.credit.state, "RESTORED_SPENDABLE");
     // A provider acceptance is seeded as persisted evidence, not as a test
     // call to WhatsApp. The admitted message uses the existing control guard.
     const sent = await db.conversationMessage.create({ data: { conversationId: conversation.id,
@@ -164,6 +178,10 @@ test("Recovery outreach reads exact physical lineage and late receipts within th
     assert.equal(conflict?.initial.currentSequence, null);
     assert.equal(conflict?.initial.history[0]?.deliveryState, "READ");
     assert.equal(await read.outreach(principal, foreign.id), null);
+    const safeConflict = await read.delivery(principal, recovery.id);
+    assert.equal(safeConflict?.initial.retryStatus, "OUTCOME_UNKNOWN");
+    assert.equal(safeConflict?.initial.additionalAttemptsRemaining, null);
+    assert.equal(safeConflict?.initial.history[0]?.deliveryState, "READ");
     assert.doesNotMatch(JSON.stringify(conflict), /447700900001|wamid\.|arch046-woo-initial/);
   } finally { await db.$disconnect(); }
 });

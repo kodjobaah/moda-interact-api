@@ -13,7 +13,7 @@ const at = new Date("2026-10-09T15:44:00.000Z");
 const recovery = {
   id: "rec_1", shopId: principal.shopId, customerId: "customer_1", status: "COMPLETED",
   totalPrice: { toString: () => "89.99" }, currency: "GBP", detectedAt: at,
-  generation: 1, lastExternalActivityAt: at,
+  generation: 1, lastExternalActivityAt: at, checkoutToken: "checkout", admissionBlockReason: null,
   messageSentAt: null, engagedAt: null, completedAt: at, expiredAt: null,
   lineItems: [{ title: "Shirt", variantTitle: "Blue", quantity: 2, price: "19.9500" }],
   outreachAttempts: [attempt(1, { sentAt: new Date("2026-10-09T12:00:00.000Z") }, {
@@ -21,7 +21,7 @@ const recovery = {
   }), pendingFollowUp({ shopId: principal.shopId, recoveryId: "rec_1", conversationId: "conv_1", platform: "WOOCOMMERCE" })],
   customer: { shopId: principal.shopId, firstName: "Ada", lastName: "Lovelace", email: "ada@example.test" },
   conversation: { id: "conv_1", shopId: principal.shopId, customerId: "customer_1", checkoutRecoveryId: "rec_1",
-    controlMode: "HUMAN", controlRevision: 3 },
+    controlMode: "HUMAN", controlRevision: 3, type: "RECOVERY", inboundVersion: 0, lastInboundAt: null },
 };
 
 function database(override: {
@@ -39,11 +39,14 @@ function database(override: {
       id: principal.installationId, shopId: principal.shopId, canonicalSiteUrl: principal.canonicalSiteUrl,
       status: "ACTIVE", revokedAt: null, credentialVersion: 3,
     } : override.installation },
+    backgroundRuntimeConfig: { findUnique: async () => null },
+    usageReservation: { findMany: async () => { throw new Error("unexpected funding lookup for empty history"); } },
     shopHumanMessagingRestriction: { findUnique: async () => null },
     conversationMessage: { findFirst: async () => null },
     recoveryOutreachAttempt: { findMany: async (arg: unknown) => { calls.push(arg); return []; } },
     checkoutRecovery: { findFirst: async (arg: unknown) => {
       calls.push(arg);
+      if ((arg as { where?: { generation?: unknown } }).where?.generation) return null;
       return override.recovery === undefined ? recovery : override.recovery;
     } },
   };
@@ -115,4 +118,20 @@ test("outreach read scopes and bounds persisted attempt history within the exist
   const absent = database({ recovery: null });
   assert.equal(await absent.service.outreach(principal, "rec_1"), null);
   assert.equal(absent.calls.length, 2);
+});
+
+
+test("delivery uses the same owner scope and repeatable read; missing/foreign never read attempt or credit evidence", async () => {
+  const { service, calls } = database();
+  const result = await service.delivery(principal, "rec_1");
+  assert.equal(result?.recoveryId, "rec_1");
+  assert.equal(result?.initial.state, "MISSING");
+  assert.equal(result?.initial.additionalAttemptsRemaining, null);
+  assert.deepEqual(calls[0], { isolationLevel: "RepeatableRead" });
+  assert.deepEqual((calls[1] as { where: unknown }).where, { id: "rec_1", shopId: "shop_1" });
+  assert.deepEqual((calls[2] as { where: unknown }).where, { checkoutRecoveryId: "rec_1", checkoutRecovery: { shopId: "shop_1" } });
+  const absent = database({ recovery: null });
+  assert.equal(await absent.service.delivery(principal, "rec_1"), null);
+  assert.equal(absent.calls.length, 2);
+  await assert.rejects(database({ recovery: { ...recovery, conversation: { ...recovery.conversation, shopId: "foreign" } } }).service.delivery(principal, "rec_1"), RecoveryDetailIntegrityError);
 });

@@ -14,6 +14,8 @@ import { recoveryBasket } from "./basket.js";
 import { humanMessagingProjection, recoveryConversationDetail } from "./conversation-projection.js";
 import { attemptSelect, readRecoveryOutreach } from "./outreach-read.js";
 import { MAX_OUTREACH_HISTORY, type RecoveryOutreachProjection } from "./outreach-projection.js";
+import { deliveryOwnerSelect, readOwnedRecoveryDelivery, RecoveryDeliveryIntegrityError } from "./delivery-read.js";
+import type { RecoveryDeliveryProjection } from "./delivery-projection.js";
 
 const recoverySelect = {
   id: true,
@@ -150,6 +152,18 @@ export class MerchantRecoveryDetailService {
       readRecoveryOutreach(tx, { shopId: principal.shopId, recoveryId: owned.id,
         conversationId: owned.conversation?.id ?? null, generation: owned.generation,
         lastExternalActivityAt: owned.lastExternalActivityAt }));
+  }
+
+  async delivery(principal: WooInstallationPrincipal, recoveryId: string): Promise<RecoveryDeliveryProjection | null> {
+    return this.withOwned(principal, recoveryId,
+      (tx, where) => tx.checkoutRecovery.findFirst({ where, select: deliveryOwnerSelect }), async ({ tx, owned }) => {
+      try {
+        return await readOwnedRecoveryDelivery(tx, { shopId: principal.shopId, platform: "WOOCOMMERCE", owner: owned, now: new Date() });
+      } catch (error) {
+        if (error instanceof RecoveryDeliveryIntegrityError) throw new RecoveryDetailIntegrityError();
+        throw error;
+      }
+    });
   }
 
   async messages(

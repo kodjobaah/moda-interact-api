@@ -21,6 +21,9 @@ const summary = {
 const emptyPage = { schemaVersion: 1, items: [], previousCursor: null, nextCursor: null };
 const emptySlot = { state: "MISSING", currentSequence: null, history: [] };
 const emptyOutreach = { schemaVersion: 1, recoveryId: "rec_1", initial: emptySlot, followUp: emptySlot };
+const emptyDeliverySlot = { ...emptySlot, retryStatus: "NONE", recordedNotBeforeAt: null,
+  additionalAttemptsRecorded: 0, additionalAttemptsRemaining: 3 };
+const emptyDelivery = { schemaVersion: 1, recoveryId: "rec_1", initial: emptyDeliverySlot, followUp: emptyDeliverySlot };
 
 function request(path: string, headers: string[] = [], method = "GET") {
   return { url: path, method, rawHeaders: headers } as unknown as IncomingMessage;
@@ -51,6 +54,7 @@ function setup({ authError, serviceError, result }: { authError?: Error; service
       summary: async () => { calls.push("summary"); if (serviceError) throw serviceError; return result === undefined ? summary : result; },
       messages: async () => { calls.push("messages"); if (serviceError) throw serviceError; return result === undefined ? emptyPage : result; },
       related: async () => { calls.push("related"); if (serviceError) throw serviceError; return result === undefined ? emptyPage : result; },
+      delivery: async () => { calls.push("delivery"); if (serviceError) throw serviceError; return result === undefined ? emptyDelivery : result; },
       outreach: async () => { calls.push("outreach"); if (serviceError) throw serviceError; return result === undefined ? emptyOutreach : result; },
     } as never,
     logger: { info: () => {}, warn: () => {}, error: () => {} } as never,
@@ -130,4 +134,33 @@ test("outreach read is authenticated, private, resource bound and rejects reques
     assert.equal(output.result().status, 400);
   }
   assert.equal(await instance.handle(request(path, [], "POST"), response().output), false);
+});
+
+
+test("delivery read is independently authenticated and rejects mutations, cross-tenant IDs and unsafe responses", async () => {
+  const path = "/v1/merchant/recoveries/rec_1/delivery";
+  const { instance, calls } = setup();
+  const success = response();
+  assert.equal(await instance.handle(request(path), success.output), true);
+  assert.equal(success.result().status, 200);
+  assert.deepEqual(success.result().body, emptyDelivery);
+  assert.equal(success.result().headers["cache-control"], "private, no-store");
+  assert.deepEqual(calls, ["auth", "delivery"]);
+  for (const [options, code] of [
+    [{ authError: new WooUnauthenticatedError() }, 401], [{ result: null }, 404],
+    [{ result: { ...emptyDelivery, recoveryId: "foreign" } }, 409],
+    [{ result: { ...emptyDelivery, initial: { ...emptyDeliverySlot, evidenceReference: "private-repair-evidence" } } }, 409],
+    [{ serviceError: new Error("private-provider-error") }, 500],
+  ] as const) {
+    const output = response();
+    await setup(options).instance.handle(request(path), output.output);
+    assert.equal(output.result().status, code);
+    assert.doesNotMatch(JSON.stringify(output.result()), /foreign|private-repair-evidence|private-provider-error/);
+  }
+  for (const invalid of [request(`${path}?shopId=foreign`), request(path, ["Content-Length", "1"])]) {
+    const output = response();
+    await instance.handle(invalid, output.output);
+    assert.equal(output.result().status, 400);
+  }
+  for (const method of ["POST", "PUT", "DELETE", "PATCH"]) assert.equal(await instance.handle(request(path, [], method), response().output), false);
 });
