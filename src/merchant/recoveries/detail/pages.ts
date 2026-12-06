@@ -13,6 +13,7 @@ import {
   type RecoveryRelatedItem,
 } from "./contracts.js";
 import { encodeDetailCursor, type DetailNavigation } from "./cursor.js";
+import { readConversationTemplatePreviews } from "./conversation-template-preview.js";
 import {
   messageModeration,
   readMessageModeration,
@@ -27,6 +28,7 @@ const messageSelect = {
   status: true,
   contentType: true,
   content: true,
+  dispatchProviderAccountId: true,
   transcriptionStatus: true,
   sentAt: true,
   deliveredAt: true,
@@ -80,6 +82,7 @@ function olderRecovery(
 function messageDto(
   row: MessageRow,
   moderation: MessageModeration,
+  previews: ReadonlyMap<string, string | null>,
 ): RecoveryDetailMessage {
   const direction = knownEnum(MessageDirection, row.direction);
   const contentType =
@@ -103,7 +106,11 @@ function messageDto(
     ...moderation,
     content: {
       type: contentType,
-      text: readable ? row.content : null,
+      text: readable
+        ? previews.has(row.id)
+          ? (previews.get(row.id) ?? null)
+          : row.content
+        : null,
       transcriptionStatus: transcription,
     },
     delivery:
@@ -158,7 +165,7 @@ export async function readMessagePage(
   const oppositeWhere = descending
     ? { conversationId, ...afterMessage(last.createdAt, last.id) }
     : { conversationId, ...beforeMessage(first.createdAt, first.id) };
-  const [moderation, opposite] = await Promise.all([
+  const [moderation, opposite, previews] = await Promise.all([
     // Exact returned page only, never a full moderation-history export.
     readMessageModeration(
       tx,
@@ -172,6 +179,7 @@ export async function readMessagePage(
           select: { id: true },
         })
       : Promise.resolve(null),
+    readConversationTemplatePreviews(tx, rows),
   ]);
   const hasFetchedDirection = fetched.length > rows.length;
   const hasPrevious = descending ? hasFetchedDirection : Boolean(opposite);
@@ -179,7 +187,7 @@ export async function readMessagePage(
   return {
     schemaVersion: 1,
     items: rows.map((row) =>
-      messageDto(row, messageModeration(row.id, moderation)),
+      messageDto(row, messageModeration(row.id, moderation), previews),
     ),
     previousCursor: hasPrevious
       ? encodeDetailCursor(shopId, recoveryId, "messages", "previous", {

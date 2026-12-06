@@ -16,6 +16,7 @@ function makeRows(count: number) {
     senderType: n % 2 ? "CUSTOMER" : "AGENT",
     contentType: "TEXT",
     content: `Message ${n}`,
+    dispatchProviderAccountId: null as string | null,
     transcriptionStatus: "NOT_REQUIRED",
     sentAt: null,
     deliveredAt: null,
@@ -54,7 +55,10 @@ function compare(id: string, bound: Record<string, string>) {
   assert.ok(bound.gt, "Expected a greater-than identifier boundary");
   return id > bound.gt;
 }
-function mockTx(rows: ReturnType<typeof makeRows>) {
+function mockTx(
+  rows: ReturnType<typeof makeRows>,
+  findTemplates?: (query: { where: unknown }) => Promise<unknown[]>,
+) {
   const find = async (query: {
     where: Record<string, unknown>;
     orderBy: Array<Record<string, string>>;
@@ -83,6 +87,7 @@ function mockTx(rows: ReturnType<typeof makeRows>) {
     $queryRaw: async () => [],
     conversationMessage: { findMany: find, findFirst, count },
     checkoutRecovery: { findMany: find, findFirst, count },
+    whatsAppTemplateMetaRegistration: { findMany: findTemplates },
   } as never;
 }
 
@@ -216,4 +221,67 @@ test("related recoveries use independent five-item newest-first pages", async ()
     back.items.map((row) => row.id),
     next.items.map((row) => row.id),
   );
+});
+
+test("failed outreach displays the localized message from its recorded dispatch", async () => {
+  const rows = makeRows(5);
+  const identity = {
+    wabaId: "account",
+    providerTemplateName: "recovery",
+    providerLanguageCode: "en_GB",
+  };
+  const content = JSON.stringify({
+    contract: "moda.whatsapp.automated-template-parameters.v1",
+    templateName: identity.providerTemplateName,
+    languageCode: identity.providerLanguageCode,
+    bodyParameters: ["1 × Snowboard", "https://demo.example/checkout"],
+    textHeader: "Demo Store",
+  });
+  Object.assign(rows[0]!, {
+    content,
+    status: "FAILED",
+    dispatchProviderAccountId: "account",
+  });
+  rows[1]!.content = content;
+  Object.assign(rows[2]!, {
+    content,
+    dispatchProviderAccountId: "another-account",
+  });
+  Object.assign(rows[4]!, { content, dispatchProviderAccountId: "account" });
+
+  let queries = 0;
+  const tx = mockTx(rows, async ({ where }) => {
+    queries += 1;
+    assert.deepEqual(where, {
+      OR: [identity, { ...identity, wabaId: "another-account" }],
+    });
+    return [
+      {
+        ...identity,
+        componentsSnapshot: [
+          { type: "HEADER", format: "TEXT", text: "From {{1}}" },
+          { type: "BODY", text: "Still interested in {{1}}?\nResume at {{2}}" },
+          { type: "FOOTER", text: "Reply STOP to opt out." },
+          {
+            type: "BUTTONS",
+            buttons: [{ type: "URL", text: "Resume checkout" }],
+          },
+        ],
+      },
+    ];
+  });
+  const page = await readMessagePage(tx, "shop", "rec", "conv", {
+    direction: "first",
+    boundary: null,
+  });
+  assert.equal(queries, 1);
+  assert.equal(page.items[0]?.delivery?.status, "FAILED");
+  assert.equal(
+    page.items[0]?.content.text,
+    "From Demo Store\nStill interested in 1 × Snowboard?\nResume at https://demo.example/checkout\nReply STOP to opt out.\nResume checkout",
+  );
+  assert.equal(page.items[1]?.content.text, content);
+  assert.equal(page.items[2]?.content.text, null);
+  assert.equal(page.items[3]?.content.text, "Message 3");
+  assert.equal(page.items[4]?.content.text, page.items[0]?.content.text);
 });
