@@ -9,6 +9,7 @@ import { loadRuntimeConfig } from "./runtime-config.js";
 import { createApiRuntime, registerShutdownHandlers } from "./server.js";
 import { createWooCheckoutRedisProducer } from "./woocommerce/activity/redis-producer.js";
 import { createApiPlatformConfigurationReader } from "./platform-configuration/composition.js";
+import { startRecoveryTemplateAssignmentRepair } from "./merchant/recovery-templates/assignment-repair.js";
 import { MerchantSupportTranslationDispatcher } from "./merchant/support/translation-queue.js";
 
 const logger = createLogger({
@@ -70,6 +71,7 @@ async function main(): Promise<void> {
       billing,
       wooInstallation: woo.installation,
     });
+    let closeTemplateRepair: (() => Promise<void>) | undefined;
     const runtime = createApiRuntime(
       config,
       database,
@@ -77,6 +79,7 @@ async function main(): Promise<void> {
       handlers,
       async () => {
         await Promise.all([
+          closeTemplateRepair?.(),
           activityQueues.close(),
           supportTranslations.close(),
         ]);
@@ -84,6 +87,11 @@ async function main(): Promise<void> {
     );
     registerShutdownHandlers(runtime);
     await runtime.start();
+    closeTemplateRepair = startRecoveryTemplateAssignmentRepair({
+      database: database.prisma,
+      environment: config.environment,
+      logger,
+    });
   } catch (error) {
     logger.error("api.startup.failed", {
       error,

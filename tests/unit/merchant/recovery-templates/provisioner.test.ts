@@ -58,7 +58,12 @@ type VariantFilter = {
   metaRegistrationId?: { in: string[] };
 };
 function fixture(
-  options: { image?: boolean; text?: boolean; common?: boolean } = {},
+  options: {
+    image?: boolean;
+    text?: boolean;
+    common?: boolean;
+    shopify?: boolean;
+  } = {},
 ) {
   const common = options.common ? commonWrapperFixture() : undefined;
   let activeCommon = common;
@@ -128,8 +133,8 @@ function fixture(
         id: principal.shopId,
         domain: principal.canonicalSiteUrl,
         status: "ACTIVE",
-        platform: "WOOCOMMERCE",
-        shopifyShopId: null,
+        platform: options.shopify ? "SHOPIFY" : "WOOCOMMERCE",
+        shopifyShopId: options.shopify ? "12345" : null,
         onboardingCompleted: true,
       }),
     },
@@ -271,10 +276,16 @@ function fixture(
       activeCommon = v;
     },
     assign: (format: RecoveryTemplateFormat = "TEXT") =>
-      assignOnePurpose(tx as never, principal, firstPurpose, WABA, format, {
-        environment: "test",
-        readSenderWaba: async () => senderWaba,
-      }),
+      assignOnePurpose(
+        tx as never,
+        options.shopify
+          ? { platform: "SHOPIFY", shopId: principal.shopId }
+          : principal,
+        firstPurpose,
+        WABA,
+        format,
+        { environment: "test", readSenderWaba: async () => senderWaba },
+      ),
   };
 }
 
@@ -393,4 +404,16 @@ test("a zero provisioning budget starts no work and reports the explicit deferra
   assert.ok(
     f.logs.some((l) => l.reasonCode === "PROVISIONING_BUDGET_EXHAUSTED"),
   );
+});
+
+test("Shopify repair can assign a newly configured default and keeps the existing assignment", async () => {
+  const f = fixture({ text: false, shopify: true });
+  assert.equal(await f.assign(), "NO_APPROVED_DEFAULT");
+  f.add(firstPurpose, "TEXT");
+  assert.equal(await f.assign(), "ASSIGNED");
+  assert.equal(f.rows.length, languages.length);
+  assert.equal(f.targets.length, languages.length);
+  f.add(firstPurpose, "TEXT", "replacement");
+  assert.equal(await f.assign(), "ALREADY_ASSIGNED");
+  assert.equal(f.operations.length, 1);
 });

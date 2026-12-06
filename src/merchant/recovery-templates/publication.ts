@@ -39,10 +39,13 @@ export type RecoveryProvisioningContext = Readonly<{
   readSenderWaba: (tx: Prisma.TransactionClient) => Promise<string>;
 }>;
 
+export type RecoveryAssignmentShop =
+  WooInstallationPrincipal | { platform: "SHOPIFY"; shopId: string };
+
 /** Preserve valid shop-specific assignments; inherit only the explicit Admin default. */
 export async function assignOnePurpose(
   tx: Prisma.TransactionClient,
-  principal: WooInstallationPrincipal,
+  principal: RecoveryAssignmentShop,
   purpose: OnboardingTemplatePurpose,
   wabaId: string,
   format: RecoveryTemplateFormat,
@@ -51,15 +54,30 @@ export async function assignOnePurpose(
   // Align lock order with Admin's publishing/activation transactions.
   await tx.$queryRaw`SELECT 1 AS acquired FROM pg_advisory_xact_lock(hashtextextended('moda:common-recovery-activation:v1'::text,0))`;
   const shopId = principal.shopId;
-  // Revalidate the exact installation and credential generation inside each
-  // transaction; a disconnect or competing reconnect must stop this run.
-  try {
-    const shop = await requireCurrentWooMutationPrincipal(tx, principal);
-    if (!shop.onboardingCompleted) return "SHOP_INELIGIBLE";
-  } catch (error) {
-    if (error instanceof WooMutationPrincipalConflictError)
+  const platform = "platform" in principal ? principal.platform : "WOOCOMMERCE";
+  if ("platform" in principal) {
+    await tx.$queryRaw`SELECT "id" FROM "commerce"."Shop" WHERE "id"=${shopId} FOR UPDATE`;
+    const shop = await tx.shop.findUnique({
+      where: { id: shopId },
+      select: { platform: true, status: true, onboardingCompleted: true },
+    });
+    if (
+      !shop ||
+      shop.platform !== platform ||
+      shop.status !== "ACTIVE" ||
+      !shop.onboardingCompleted
+    )
       return "SHOP_INELIGIBLE";
-    throw error;
+  } else {
+    // A disconnect or competing reconnect invalidates the discovered installation.
+    try {
+      const shop = await requireCurrentWooMutationPrincipal(tx, principal);
+      if (!shop.onboardingCompleted) return "SHOP_INELIGIBLE";
+    } catch (error) {
+      if (error instanceof WooMutationPrincipalConflictError)
+        return "SHOP_INELIGIBLE";
+      throw error;
+    }
   }
   await tx.$queryRaw`SELECT 1 AS acquired FROM pg_advisory_xact_lock(hashtextextended(${`${shopId}|${wabaId}|${purpose}`}::text,0))`;
 
@@ -190,7 +208,7 @@ export async function assignOnePurpose(
     .update(
       JSON.stringify([
         "onboarding-platform-default-v3",
-        "WOOCOMMERCE",
+        platform,
         shopId,
         purpose,
         format,
@@ -222,7 +240,7 @@ export async function assignOnePurpose(
         automatedOnboarding: {
           source: "PLATFORM_RECOVERY_DEFAULT",
           format,
-          platform: "WOOCOMMERCE",
+          platform,
           defaultId: pointer.id,
           defaultDefinitionId: pointer.definitionId,
           defaultUpdatedAt: pointer.updatedAt.toISOString(),
