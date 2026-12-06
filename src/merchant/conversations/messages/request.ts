@@ -93,6 +93,13 @@ export function decodeNonDuplicateJson(bytes: Buffer): unknown {
   return decodeStrictJsonBody(bytes);
 }
 export async function readHumanSendRequest(request: IncomingMessage) {
+  return parseHumanSendInput(await readConversationJson(request));
+}
+
+export async function readConversationJson(
+  request: IncomingMessage,
+  maxBytes = MAX_SEND_BODY_BYTES,
+) {
   const types: string[] = [];
   for (let i = 0; i < request.rawHeaders.length; i += 2) {
     if (request.rawHeaders[i]?.toLowerCase() === "content-type")
@@ -106,14 +113,14 @@ export async function readHumanSendRequest(request: IncomingMessage) {
   try {
     const bytes = await readBoundedBody(
       request,
-      MAX_SEND_BODY_BYTES,
+      maxBytes,
       (why) =>
         new SendHttpError(
           why === "oversized" ? 413 : 400,
           why === "oversized" ? "request_too_large" : "invalid_request",
         ),
     );
-    return parseHumanSendInput(decodeNonDuplicateJson(bytes));
+    return decodeNonDuplicateJson(bytes);
   } catch (error) {
     if (error instanceof SendHttpError) throw error;
     throw new SendHttpError(400, "invalid_request");

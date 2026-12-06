@@ -4,8 +4,9 @@ import {
   WooUnauthenticatedError,
   type WooInstallationAuthenticator,
 } from "../../../auth/woo-installation/authenticator.js";
+import { readTranslationInput } from "./translation.js";
 import { sendNoStoreJson } from "../../../http/response.js";
-import { readHumanSendRequest } from "./request.js";
+import { readConversationJson, readHumanSendRequest } from "./request.js";
 import {
   POST_MESSAGE_PATH,
   SEND_STATUS_PATH,
@@ -40,6 +41,13 @@ export function createMerchantConversationMessageRoutes(input: {
   status: MerchantConversationSendStatusService;
   followUp: MerchantConversationFollowUpService;
   logger: StructuredLogger;
+  translationLanguage?: (
+    shopId: string,
+    conversationId: string,
+  ) => Promise<{ languageTag: string | null } | null>;
+  translate?: (
+    body: NonNullable<ReturnType<typeof readTranslationInput>>,
+  ) => Promise<{ text: string; translated: boolean } | null>;
 }) {
   return {
     async handle(
@@ -47,19 +55,56 @@ export function createMerchantConversationMessageRoutes(input: {
       response: ServerResponse,
     ): Promise<boolean> {
       const url = new URL(request.url ?? "/", "http://localhost");
+      const translation =
+        /^\/v1\/merchant\/conversations\/([^/]+)\/translation$/.exec(
+          url.pathname,
+        );
+      const translationContext =
+        /^\/v1\/merchant\/conversations\/([^/]+)\/translation-context$/.exec(
+          url.pathname,
+        );
       const post = url.pathname.match(POST_MESSAGE_PATH);
       const get = url.pathname.match(SEND_STATUS_PATH);
       const catalogue = url.pathname.match(FOLLOW_UP_TEMPLATES_PATH);
       if (
-        !(request.method === "POST" && post) &&
-        !(request.method === "GET" && (get || catalogue))
+        !(request.method === "POST" && (post || translation)) &&
+        !(request.method === "GET" && (get || catalogue || translationContext))
       )
         return false;
       try {
         const principal = await input.authenticator.authenticate(request);
         if (url.search || (request.url?.length ?? 0) > 2048)
           throw new SendHttpError(400, "invalid_request");
-        if (post) {
+        if (translationContext || translation) {
+          const conversationId = (translationContext ?? translation)![1]!;
+          if (
+            !validIdentifier(conversationId) ||
+            (translationContext && headerHasBody(request))
+          )
+            throw new SendHttpError(400, "invalid_request");
+          const body = translation
+            ? readTranslationInput(await readConversationJson(request, 24_576))
+            : null;
+          if (translation && !body)
+            throw new SendHttpError(400, "invalid_request");
+          const language = await input.translationLanguage?.(
+            principal.shopId,
+            conversationId,
+          );
+          if (!language) throw new SendHttpError(404, "not_found");
+          const result = body ? await input.translate?.(body) : language;
+          if (!result) {
+            sendNoStoreJson(response, 503, {
+              error: "translation_unavailable",
+            });
+            return true;
+          }
+          sendNoStoreJson(response, 200, {
+            schemaVersion: 1,
+            conversationId,
+            ...result,
+          });
+        } else if (post) {
           const conversationId = post[1]!;
           if (!validIdentifier(conversationId))
             throw new SendHttpError(400, "invalid_request");

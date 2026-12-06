@@ -38,6 +38,7 @@ export type WooBillingCredentials = Readonly<{
 
 export interface ApiPlatformConfigurationReader {
   /** Fetch the current, complete sealed provider pair; no cache or environment fallback. */
+  requireGoogleTranslationKey(): Promise<string>;
   requireWooBillingCredentials(): Promise<WooBillingCredentials>;
   readMerchantKnowledgeUploadPolicy(): Promise<MerchantKnowledgeUploadPolicy>;
   /** Purpose-scoped server-only access to both R2 credentials and policy. */
@@ -89,6 +90,16 @@ export function createApiPlatformConfigurationService(
   }
 
   return Object.freeze({
+    async requireGoogleTranslationKey(): Promise<string> {
+      const key = "messaging.translation";
+      const value = await readSecret(key);
+      if (
+        !isClosedObject(value, ["apiKey"]) ||
+        !requiredSecret(value.apiKey, 1, 4096)
+      )
+        configurationError(key, "INVALID_VALUE");
+      return value.apiKey;
+    },
     async requireWooBillingCredentials(): Promise<WooBillingCredentials> {
       const key: ApiConfigurationKey = "woocommerce.billing";
       const value = await readSecret(key);

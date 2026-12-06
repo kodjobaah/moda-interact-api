@@ -38,6 +38,10 @@ import { createTransactionMessagingSenderFactory } from "../platform-configurati
 import { MerchantConversationMessageAdmissionService } from "../merchant/conversations/messages/admission.service.js";
 import { MerchantConversationFollowUpService } from "../merchant/conversations/messages/follow-up.service.js";
 import { MerchantConversationSendStatusService } from "../merchant/conversations/messages/status.service.js";
+import {
+  suggestedReplyLanguage,
+  translateConversationText,
+} from "../merchant/conversations/messages/translation.js";
 import { createMerchantConversationMessageRoutes } from "../merchant/conversations/messages/routes.js";
 import { MerchantSupportReadService } from "../merchant/support/read.service.js";
 import {
@@ -98,6 +102,52 @@ export function createMerchantRoutes(options: {
       logger,
     }),
     createMerchantConversationMessageRoutes({
+      async translationLanguage(shopId, conversationId) {
+        const conversation = await prisma.conversation.findFirst({
+          where: {
+            id: conversationId,
+            type: "RECOVERY",
+            checkoutRecovery: { shopId },
+            OR: [{ shopId }, { shopId: null }],
+          },
+          select: {
+            languageTag: true,
+            languageSource: true,
+            messages: {
+              where: {
+                direction: "OUTBOUND",
+                senderType: "AUTOMATION",
+                providerMessageId: { not: null },
+                sentAt: { not: null },
+                failedAt: null,
+                recoveryOutreachAttempt: {
+                  trigger: "INITIAL",
+                  checkoutRecovery: { shopId },
+                },
+              },
+              orderBy: [{ sentAt: "desc" }, { id: "desc" }],
+              take: 1,
+              select: { content: true },
+            },
+          },
+        });
+        return conversation
+          ? {
+              languageTag: suggestedReplyLanguage(
+                conversation.languageTag,
+                conversation.languageSource,
+                conversation.messages[0]?.content ?? null,
+              ),
+            }
+          : null;
+      },
+      translate(body) {
+        return translateConversationText(body, async () => {
+          if (!options.platformConfiguration)
+            throw new Error("translation_unconfigured");
+          return options.platformConfiguration.requireGoogleTranslationKey();
+        });
+      },
       admission: new MerchantConversationMessageAdmissionService(
         prisma,
         undefined,

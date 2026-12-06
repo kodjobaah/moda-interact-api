@@ -4,7 +4,8 @@ export type ApiConfigurationKey =
   | "commerce.connectionKeys"
   | "messaging.meta"
   | "messaging.sender"
-  | "woocommerce.billing";
+  | "woocommerce.billing"
+  | "messaging.translation";
 
 export type ApiConfigurationErrorCode =
   | "INVALID_ENVIRONMENT"

@@ -299,6 +299,7 @@ test("Meta secret purpose: strict fields, AAD purpose binding and no generic sec
       "requireMerchantKnowledgeR2Configuration",
       "readMessagingSenderWabaId",
       "requireCommerceConnectionSecurity",
+    "requireGoogleTranslationKey",
       "requireMetaWebhookSecrets",
       "requireWooBillingCredentials",
     ].sort(),

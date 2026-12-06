@@ -105,6 +105,14 @@ function instance(failure?: Error) {
         };
       },
     } as never,
+    async translationLanguage(shopId, conversationId) {
+      calls.push(`scope:${shopId}:${conversationId}`);
+      return conversationId === "conv-1" ? { languageTag: "fr" } : null;
+    },
+    async translate({ text }) {
+      calls.push("preview");
+      return { text, translated: false };
+    },
     logger: { info() {}, warn() {}, error() {} } as never,
   });
   return { route, calls };
@@ -225,5 +233,31 @@ test("follow-up GET shares installation authentication, no-store and bounded rea
     await service.route.handle(r, outputValue.response);
     assert.equal(outputValue.result().statusCode, 400);
     assert.deepEqual(service.calls, ["auth"]);
+  }
+});
+
+test("translation requires recovery ownership and returns the original without admitting a send", async () => {
+  const input = JSON.stringify({ text: "  Bonjour ! ", targetLanguage: "en" });
+  for (const [id, code, calls] of [
+    ["conv-1", 200, ["auth", "scope:shop:conv-1", "preview"]],
+    ["foreign", 404, ["auth", "scope:shop:foreign"]],
+  ] as const) {
+    const app = instance();
+    const out = output();
+    await app.route.handle(
+      request("POST", input, `/v1/merchant/conversations/${id}/translation`),
+      out.response,
+    );
+    assert.equal(out.result().statusCode, code);
+    assert.deepEqual(app.calls, calls);
+    if (code === 200) {
+      assert.deepEqual(out.result().data, {
+        schemaVersion: 1,
+        conversationId: id,
+        text: "  Bonjour ! ",
+        translated: false,
+      });
+      assert.equal(out.result().headers["cache-control"], "no-store");
+    }
   }
 });
