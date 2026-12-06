@@ -145,3 +145,41 @@ test("strict response contract rejects arbitrary fields, raw failure codes and i
   assert.equal(isRecoveryDeliveryProjection({ ...value, initial: { ...value.initial, history: [{ ...value.initial.history[0], credit: { state: "RESTORED_SPENDABLE", compensatedAt: null } }] } }), false);
   assert.equal(projectRecoveryDelivery(input({ attempts: [{ ...original, checkoutRecoveryId: "foreign" }] })), null);
 });
+
+test("a recorded preparation denial has a merchant-safe reason and no pending retry", () => {
+  const attempt = {
+    ...original,
+    status: "PENDING",
+    sentAt: null,
+    outboundMessageId: null,
+    outboundMessage: null,
+    deliveryRetryIntent: null,
+    failureCode: "OUTREACH_EVALUATION_DENIED",
+  };
+  const result = projection({ recoveryStatus: "DETECTED", attempts: [attempt] });
+  assert.equal(result.initial.history[0]?.deliveryState, "NO_RECORDED_SUBMISSION");
+  assert.equal(result.initial.history[0]?.failureReason, "RECOVERY_ACCESS_UNAVAILABLE");
+  assert.equal(result.initial.retryStatus, "NONE");
+  assert.equal(projection({ attempts: [{ ...attempt, failureCode: "INTERNAL" }] }).initial.history[0]?.failureReason, null);
+});
+
+test("setting rechecks and cancellation retain the reason without a WhatsApp submission", () => {
+  const attempt = {
+    ...original,
+    status: "PENDING",
+    sentAt: null,
+    outboundMessageId: null,
+    outboundMessage: null,
+    deliveryRetryIntent: null,
+    failureCode: "CHECKOUT_RECOVERY_DISABLED",
+  };
+  const waiting = projection({ recoveryStatus: "DETECTED", attempts: [attempt] }).initial;
+  assert.equal(waiting.retryStatus, "RETRY_PREPARED");
+  assert.equal(waiting.history[0]?.failureReason, "RECOVERY_SETTING_DISABLED");
+  const cancelled = projection({ recoveryStatus: "CANCELLED", attempts: [{
+    ...attempt, status: "CANCELLED", failureCode: "CHECKOUT_RECOVERY_RECHECK_EXHAUSTED",
+  }] }).initial;
+  assert.equal(cancelled.retryStatus, "EXHAUSTED");
+  assert.equal(cancelled.history[0]?.deliveryState, "NO_RECORDED_SUBMISSION");
+  assert.equal(cancelled.history[0]?.failureReason, "RECOVERY_SETTING_DISABLED");
+});

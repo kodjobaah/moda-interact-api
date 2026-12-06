@@ -2,8 +2,13 @@ import { isOutreachProjection, projectRecoveryOutreach, MAX_OUTREACH_HISTORY,
   type OutreachHistoryItem, type OutreachProjectionAttempt, type OutreachSlotProjection } from "./outreach-projection.js";
 import { CREDIT_STATES, type DeliveryCredit } from "./delivery-credit.js";
 
-export const FAILURE_REASONS = ["MARKETING_RESTRICTED", "RECIPIENT_UNDELIVERABLE", "MARKETING_OPT_OUT",
+const PREPARATION_DENIAL = "RECOVERY_ACCESS_UNAVAILABLE";
+const SETTING_DISABLED = "RECOVERY_SETTING_DISABLED";
+const PREPARATION_REASONS = [PREPARATION_DENIAL, SETTING_DISABLED] as const;
+const SETTING_FAILURES = new Set(["CHECKOUT_RECOVERY_DISABLED", "CHECKOUT_RECOVERY_RECHECK_EXHAUSTED"]);
+const PROVIDER_FAILURE_REASONS = ["MARKETING_RESTRICTED", "RECIPIENT_UNDELIVERABLE", "MARKETING_OPT_OUT",
   "SERVICE_CONFIGURATION", "TEMPORARY_SERVICE_FAILURE", "RATE_LIMITED", "PERMANENT_FAILURE", "OTHER_FAILURE"] as const;
+export const FAILURE_REASONS = [...PROVIDER_FAILURE_REASONS, ...PREPARATION_REASONS] as const;
 export const RETRY_STATUSES = ["NONE", "NOT_RECORDED", "OUTCOME_UNKNOWN", "RETRY_PREPARED", "SUPERSEDED", "CANCELLED",
   "RECOVERY_CLOSED", "CUSTOMER_RESPONDED", "CONTACT_RESTRICTED", "HUMAN_CONTROL", "DO_NOT_RETRY", "EXHAUSTED",
   "CONFIGURATION_UNAVAILABLE", "DISABLED_BY_CONFIG", "REPAIR_REQUIRED", "REVIEW_REQUIRED", "COOLDOWN", "AWAITING_REVALIDATION"] as const;
@@ -73,6 +78,10 @@ function retryStatus(input: DeliveryInput, slot: OutreachSlotProjection, attempt
   const state = (status: RetryStatus, date: Date | null = null) => ({ status, notBeforeAt: date?.toISOString() ?? null });
   if (slot.state === "MISSING") return state("NONE");
   if (slot.state === "CONFLICT" || !attempt || !current || recorded === null) return state("OUTCOME_UNKNOWN");
+  if (current.deliveryState === "NO_RECORDED_SUBMISSION" && !attempt.outboundMessageId) {
+    if (attempt.failureCode === "CHECKOUT_RECOVERY_RECHECK_EXHAUSTED") return state("EXHAUSTED");
+    if (attempt.failureCode === "CHECKOUT_RECOVERY_DISABLED" && input.recoveryStatus === "DETECTED") return state("RETRY_PREPARED");
+  }
   if (current.deliveryState === "UNCONFIRMED") return state("OUTCOME_UNKNOWN");
   if (current.deliveryState !== "FAILED" && !(current.retry && current.deliveryState === "NO_RECORDED_SUBMISSION")) return state("NONE");
   const intent = attempt.deliveryRetryIntent;
@@ -149,10 +158,20 @@ export function projectRecoveryDelivery(input: DeliveryInput): RecoveryDeliveryP
     return {
       state: source.state, currentSequence: source.currentSequence, retryStatus: next.status,
       recordedNotBeforeAt: next.notBeforeAt, additionalAttemptsRecorded: recorded, additionalAttemptsRemaining: remaining,
-      history: source.history.map(({ retryDecision: _decision, retryNotBeforeAt: _date, ...item }) => ({ ...item,
-        failureReason: item.deliveryState === "FAILED" ? failureReason(bySequence.get(item.sequence)?.outboundMessage?.providerFailureCode) : null,
-        credit: input.credits.get(item.sequence) ?? { state: "NOT_RECORDED", compensatedAt: null },
-      })),
+      history: source.history.map(({ retryDecision: _decision, retryNotBeforeAt: _date, ...item }) => {
+        const attempt = bySequence.get(item.sequence);
+        const preparationFailure = attempt?.outboundMessageId === null && item.deliveryState === "NO_RECORDED_SUBMISSION"
+          ? attempt.failureCode
+          : null;
+        return { ...item,
+          failureReason: item.deliveryState === "FAILED"
+            ? failureReason(attempt?.outboundMessage?.providerFailureCode)
+            : preparationFailure && SETTING_FAILURES.has(preparationFailure)
+              ? SETTING_DISABLED
+              : preparationFailure === "OUTREACH_EVALUATION_DENIED" ? PREPARATION_DENIAL : null,
+          credit: input.credits.get(item.sequence) ?? { state: "NOT_RECORDED", compensatedAt: null },
+        };
+      }),
     };
   };
   return { schemaVersion: 1, recoveryId: base.recoveryId, initial: slot(base.initial), followUp: slot(base.followUp) };
@@ -180,7 +199,8 @@ function validSlot(value: unknown): value is DeliverySlot {
     if (value.state !== "CURRENT" || !value.history.some(item => object(item) && item.sequence === value.currentSequence && item.deliveryState === "FAILED")) return false;
   }
   return value.history.every(item => object(item) && exact(item, ["sequence", "retry", "initiatedBy", "attemptStatus", "deliveryState", "sentAt", "deliveredAt", "readAt", "failedAt", "failureReason", "credit"]) &&
-    (item.deliveryState === "FAILED" ? member(FAILURE_REASONS, item.failureReason) : item.failureReason === null) &&
+    (item.deliveryState === "FAILED" ? member(PROVIDER_FAILURE_REASONS, item.failureReason) :
+      item.failureReason === null || (item.deliveryState === "NO_RECORDED_SUBMISSION" && member(PREPARATION_REASONS, item.failureReason))) &&
     object(item.credit) && exact(item.credit, ["state", "compensatedAt"]) && member(CREDIT_STATES, item.credit.state) && dateOrNull(item.credit.compensatedAt) &&
     (["RESTORED_SPENDABLE", "HELD_FOR_REFUND", "HISTORICAL_ONLY"].includes(String(item.credit.state)) === (item.credit.compensatedAt !== null)));
 }

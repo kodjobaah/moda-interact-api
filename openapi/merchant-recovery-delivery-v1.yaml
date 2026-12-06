@@ -88,7 +88,7 @@ components:
         failedAt: { type: [string, 'null'], format: date-time }
         failureReason:
           type: [string, 'null']
-          enum: [MARKETING_RESTRICTED, RECIPIENT_UNDELIVERABLE, MARKETING_OPT_OUT, SERVICE_CONFIGURATION, TEMPORARY_SERVICE_FAILURE, RATE_LIMITED, PERMANENT_FAILURE, OTHER_FAILURE, null]
+          enum: [MARKETING_RESTRICTED, RECIPIENT_UNDELIVERABLE, MARKETING_OPT_OUT, SERVICE_CONFIGURATION, TEMPORARY_SERVICE_FAILURE, RATE_LIMITED, PERMANENT_FAILURE, OTHER_FAILURE, RECOVERY_ACCESS_UNAVAILABLE, RECOVERY_SETTING_DISABLED, null]
         credit: { $ref: '#/components/schemas/Credit' }
     Credit:
       type: object
