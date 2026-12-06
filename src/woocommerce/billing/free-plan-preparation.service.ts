@@ -187,9 +187,7 @@ async function isValidMaterializationConfiguration(
 ): Promise<boolean> {
   if (
     !catalogue.features.some(
-      (mapping) =>
-        mapping.feature?.key === "checkout_recovery" &&
-        mapping.enabled,
+      (mapping) => mapping.feature?.key === "checkout_recovery",
     ) ||
     catalogue.features.some((mapping) => !mapping.feature)
   ) {
