@@ -24,7 +24,6 @@ export async function requireRecoveryExecution(
                 is: {
                   key: "checkout_recovery",
                   active: true,
-                  activationMode: "ALWAYS_ENABLED",
                 },
               },
             },
@@ -35,6 +34,15 @@ export async function requireRecoveryExecution(
     },
   });
   if (!subscription || ["SYNC_ERROR", "UNMAPPED"].includes(subscription.status))
+    throw new SendHttpError(409, "send_entitlement_unavailable");
+  const checkoutRecoveryPreference = await tx.shopFeaturePreference.findFirst({
+    where: {
+      shopId,
+      feature: { is: { key: "checkout_recovery", active: true } },
+    },
+    select: { enabled: true },
+  });
+  if (!checkoutRecoveryPreference?.enabled)
     throw new SendHttpError(409, "send_entitlement_unavailable");
   if (subscription.status === "NO_CONTRACT") {
     // A verified ended contract can continue using durable purchased credits;

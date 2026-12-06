@@ -235,6 +235,9 @@ test(
         await db.subscription.create({
           data: { shopId: shop.id, status: "ACTIVE", planId: plan.id },
         });
+        await db.shopFeaturePreference.create({
+          data: { shopId: shop.id, featureId: feature.id, enabled: true },
+        });
         const installation = await db.wooCommerceInstallation.create({
           data: {
             shopId: shop.id,

@@ -37,6 +37,25 @@ export async function createPublishedFollowUp(
     localeId = randomUUID(),
     registrationId = randomUUID();
   const sourceHash = "a".repeat(64);
+  const components = [
+    { type: "BODY", text: "Your checkout is waiting. {{1}}" },
+    {
+      type: "BUTTONS",
+      buttons: [
+        {
+          type: "URL",
+          text: "Resume checkout",
+          url: "https://shop.example.invalid/checkout/{{1}}",
+        },
+      ],
+    },
+  ];
+  const bindings = {
+    schemaVersion: 1,
+    header: [],
+    body: [{ position: 1, variable: "checkout.itemsSummary" }],
+    buttons: [{ index: 0, subType: "url", variable: "checkout.url" }],
+  };
   await db.$executeRaw(Prisma.sql`
     INSERT INTO "whatsapp"."WhatsAppTemplateDefinition"
       ("id","kind","purpose","offerType","providerTemplateName","category",
@@ -53,7 +72,7 @@ export async function createPublishedFollowUp(
        "componentsSnapshot","parameterBindingsSnapshot","submittedContentHash",
        "providerTemplateId","submissionState","providerStatus","lastReconciledAt")
     VALUES (${registrationId},${localeId},${wabaId},${name},'en','MARKETING',
-      '{}'::jsonb,'{}'::jsonb,${sourceHash},${key},'CONFIRMED',
+      ${JSON.stringify(components)}::jsonb,${JSON.stringify(bindings)}::jsonb,${sourceHash},${key},'CONFIRMED',
       ${options.providerStatus ?? "APPROVED"},${options.reconciledAt === undefined ? now : options.reconciledAt})`);
   const variant = await db.whatsAppTemplateVariant.create({
     data: {

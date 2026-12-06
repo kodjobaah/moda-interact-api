@@ -14,6 +14,7 @@ const shop = "woo-shop-one",
 function approved(overrides: Partial<FollowUpRow> = {}): FollowUpRow {
   return {
     variantId: "v1",
+    components: [{ type: "BODY" }],
     shopId: shop,
     providerAccountId: waba,
     purpose: "FOLLOW_UP_NO_OFFER",
@@ -118,7 +119,7 @@ test("provider, definition, identity and freshness failures suppress unsafe choi
     );
   }
 });
-test("ambiguous slots and visible name collisions fail closed, as do unverified positive offers", () => {
+test("duplicate provider identities and unverified positive offers are excluded", () => {
   const variant = approved();
   assert.deepEqual(
     choicesFromRows([variant, approved({ variantId: "v2" })], shop, waba, now),
@@ -243,7 +244,7 @@ test("confirmed offer presentation selects named or neutral without changing the
 });
 
 test("prefers the image assignment when an approved text fallback coexists", () => {
-  const text = approved();
+  const text = approved({ components: [{ type: "BODY" }] });
   const logo = approved({
     variantId: "logo",
     name: "logo_follow_up",
@@ -258,4 +259,70 @@ test("prefers the image assignment when an approved text fallback coexists", () 
     }),
     [{ name: "logo_follow_up", language: "en" }],
   );
+});
+
+test("a paused or drifted image leaves the independently approved text choice available", () => {
+  const text = approved({ components: [{ type: "BODY" }] });
+  const image = approved({
+    variantId: "image",
+    name: "image_follow_up",
+    registrationName: "image_follow_up",
+    definitionName: "image_follow_up",
+    components: [{ type: "HEADER", format: "IMAGE" }],
+  });
+  for (const unusableImage of [
+    { ...image, providerStatus: "PAUSED" },
+    { ...image, observedHash: "b".repeat(64) },
+    { ...image, bindings: { body: [{ variable: "customer.firstName" }] } },
+  ]) {
+    const choices = choicesFromRows([unusableImage, text], shop, waba, now);
+    assert.deepEqual(choices, [{ name: text.name, language: text.language }]);
+    assert.equal(
+      allowedFollowUpChoice(choices, image.name, image.language),
+      false,
+    );
+  }
+
+  const invalidImage = { ...image, providerStatus: "PAUSED" };
+  const duplicateText = { ...text, variantId: "another-text" };
+  const document = approved({
+    components: [{ type: "HEADER", format: "DOCUMENT" }],
+  });
+  assert.deepEqual(
+    choicesFromRows([invalidImage, text, duplicateText], shop, waba, now),
+    [],
+  );
+  assert.deepEqual(
+    choicesFromRows([invalidImage, document], shop, waba, now),
+    [],
+  );
+  assert.deepEqual(
+    choicesFromRows(
+      [image, { ...image, variantId: "second-image" }, text],
+      shop,
+      waba,
+      now,
+    ),
+    [{ name: text.name, language: text.language }],
+  );
+});
+
+test("lists distinct verified choices in the same locale and format in stable order", () => {
+  const image = (name: string) =>
+    approved({
+      variantId: name,
+      name,
+      registrationName: name,
+      definitionName: name,
+      components: [{ type: "HEADER", format: "IMAGE" }],
+    });
+  const rows = [image("z_image"), approved(), image("a_image")];
+  for (const current of [rows, [...rows].reverse()]) {
+    const choices = choicesFromRows(current, shop, waba, now);
+    assert.deepEqual(choices, [
+      { name: "a_image", language: "en" },
+      { name: "z_image", language: "en" },
+    ]);
+    assert.equal(allowedFollowUpChoice(choices, "z_image", "en"), true);
+  }
 });

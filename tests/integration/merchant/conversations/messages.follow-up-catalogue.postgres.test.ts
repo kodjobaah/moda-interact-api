@@ -69,6 +69,9 @@ test(
       await db.subscription.create({
         data: { shopId: shop.id, status: "ACTIVE", planId: plan.id },
       });
+      await db.shopFeaturePreference.create({
+        data: { shopId: shop.id, featureId: feature.id, enabled: true },
+      });
       const installation = await db.wooCommerceInstallation.create({
         data: {
           shopId: shop.id,
@@ -293,7 +296,16 @@ test(
         (await catalogue.read(principal, target.conversation.id)).templates,
         [{ name: NAME, language: LANGUAGE }],
       );
-      const fresh = input();
+      const alternateName = `${NAME}_alternate`;
+      await createPublishedFollowUp(db, shop.id, now, { name: alternateName });
+      assert.deepEqual(
+        (await catalogue.read(principal, target.conversation.id)).templates,
+        [
+          { name: NAME, language: LANGUAGE },
+          { name: alternateName, language: LANGUAGE },
+        ],
+      );
+      const fresh = { ...input(), templateName: alternateName };
       const one = await admission.admit(
         principal,
         target.conversation.id,
@@ -309,7 +321,7 @@ test(
           where: { id: one.response.commandId },
         });
       assert.deepEqual(command.templateParameters, []);
-      assert.equal(command.templateName, NAME);
+      assert.equal(command.templateName, alternateName);
       assert.equal(command.templateLanguageCode, LANGUAGE);
       assert.deepEqual(
         await catalogue.read(principal, target.conversation.id),

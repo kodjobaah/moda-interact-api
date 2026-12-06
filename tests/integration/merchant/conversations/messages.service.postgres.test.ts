@@ -122,6 +122,13 @@ test(
           }),
         ),
       );
+      await db.shopFeaturePreference.createMany({
+        data: [shop, foreignShop].map(({ id }) => ({
+          shopId: id,
+          featureId: checkoutFeature.id,
+          enabled: true,
+        })),
+      });
       const secret = randomSecret();
       const installation = await db.wooCommerceInstallation.create({
         data: {

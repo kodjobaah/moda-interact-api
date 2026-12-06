@@ -114,10 +114,9 @@ export function validFollowUpRow(
   );
 }
 
-/** Fail closed for ambiguous compatible presentation/greeting slots, even where one
- * registration appears valid. Collisions in externally visible name/language
- * are also suppressed. The confirmed first-message receipt selects the offer
- * presentation; the worker independently revalidates checkout eligibility.
+/** List verified identities in the preferred format and greeting tier per locale.
+ * The confirmed first-message receipt selects the offer presentation. The worker
+ * independently revalidates the exact template selected by the merchant.
  */
 export function choicesFromRows(
   rows: readonly FollowUpRow[],
@@ -127,7 +126,10 @@ export function choicesFromRows(
   context?: { purpose: string; hasName: boolean },
 ): FollowUpChoice[] {
   if (rows.length > MAX_QUERY_ROWS) return [];
-  const bySlot = new Map<string, FollowUpRow[]>();
+  const purpose = context?.purpose ?? "FOLLOW_UP_NO_OFFER";
+  const byLanguage = new Map<string, FollowUpRow[]>();
+  const identityCounts = new Map<string, number>();
+  const identity = (row: FollowUpRow) => `${row.name}|${row.language}`;
   for (const row of rows) {
     if (
       row.shopId !== shopId ||
@@ -135,52 +137,59 @@ export function choicesFromRows(
       !PURPOSES.has(row.purpose)
     )
       return [];
-    const key = `${row.purpose}|${row.languageTag}`;
-    const group = bySlot.get(key) ?? [];
+    if (row.purpose !== purpose) continue;
+    const key = identity(row);
+    identityCounts.set(key, (identityCounts.get(key) ?? 0) + 1);
+    const group = byLanguage.get(row.languageTag) ?? [];
     group.push(row);
-    bySlot.set(key, group);
+    byLanguage.set(row.languageTag, group);
   }
+
   const selected: FollowUpChoice[] = [];
-  for (const [slot, group] of bySlot) {
-    // Only a provider-confirmed receipt can select a positive-offer presentation.
-    if (!slot.startsWith(`${context?.purpose ?? "FOLLOW_UP_NO_OFFER"}|`))
-      continue;
-    const needsName = (row: FollowUpRow) => {
-      const bindings = row.bindings as
-        { header?: unknown; body?: unknown } | undefined;
-      return [bindings?.header, bindings?.body].some(
-        (section) =>
-          Array.isArray(section) &&
-          section.some((binding) => binding?.variable === "customer.firstName"),
-      );
-    };
-    const imageRows = group.filter(
-      (row) =>
-        Array.isArray(row.components) &&
-        row.components.some(
-          (component) =>
-            component?.type === "HEADER" && component?.format === "IMAGE",
-        ),
+  const needsName = (row: FollowUpRow) => {
+    const bindings = row.bindings as
+      { header?: unknown; body?: unknown } | undefined;
+    return [bindings?.header, bindings?.body].some(
+      (section) =>
+        Array.isArray(section) &&
+        section.some((binding) => binding?.variable === "customer.firstName"),
     );
-    const presentation = imageRows.length ? imageRows : group;
-    const named = presentation.filter(needsName);
-    const candidates =
-      context?.hasName && named.length
-        ? named
-        : presentation.filter((row) => !needsName(row));
-    if (candidates.length !== 1) continue;
-    const row = candidates[0]!;
-    if (validFollowUpRow(row, shopId, senderWaba, now)) {
-      selected.push({ name: row.name, language: row.language });
+  };
+  for (const group of byLanguage.values()) {
+    const imageRows: FollowUpRow[] = [];
+    const textRows: FollowUpRow[] = [];
+    for (const row of group) {
+      if (
+        identityCounts.get(identity(row)) !== 1 ||
+        !validFollowUpRow(row, shopId, senderWaba, now) ||
+        !Array.isArray(row.components)
+      )
+        continue;
+      const headers = row.components.filter(
+        (component) => component?.type === "HEADER",
+      );
+      if (headers.length === 1 && headers[0].format === "IMAGE")
+        imageRows.push(row);
+      else if (
+        headers.length === 0 ||
+        (headers.length === 1 && headers[0].format === "TEXT")
+      )
+        textRows.push(row);
+    }
+    for (const presentation of [imageRows, textRows]) {
+      const named = presentation.filter(needsName);
+      const candidates =
+        context?.hasName && named.length
+          ? named
+          : presentation.filter((row) => !needsName(row));
+      if (!candidates.length) continue;
+      selected.push(
+        ...candidates.map(({ name, language }) => ({ name, language })),
+      );
+      break;
     }
   }
-  const counts = new Map<string, number>();
-  for (const item of selected) {
-    const key = `${item.name}|${item.language}`;
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
   return selected
-    .filter((item) => counts.get(`${item.name}|${item.language}`) === 1)
     .sort(
       (a, b) =>
         a.language.localeCompare(b.language, "en") ||

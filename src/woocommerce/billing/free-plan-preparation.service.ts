@@ -189,7 +189,7 @@ async function isValidMaterializationConfiguration(
     !catalogue.features.some(
       (mapping) =>
         mapping.feature?.key === "checkout_recovery" &&
-        mapping.feature.systemRequired,
+        mapping.enabled,
     ) ||
     catalogue.features.some((mapping) => !mapping.feature)
   ) {
