@@ -62,7 +62,13 @@ export function validImageRole(bindings: unknown): string | null {
     return null;
   const role = bindings.headerMediaRole;
   return typeof role === "string" &&
-    ["LOGO", "SQUARE_LOGO", "COVER_IMAGE", "CHECKOUT_PRODUCT"].includes(role)
+    [
+      "LOGO",
+      "SQUARE_LOGO",
+      "COVER_IMAGE",
+      "CHECKOUT_PRODUCT",
+      "OUTREACH_COMPOSITE",
+    ].includes(role)
     ? role
     : null;
 }
