@@ -18,9 +18,24 @@ class InMemoryQueue implements WooCheckoutQueueClient {
   jobs = new Map<string, WooCheckoutJob>();
   adds = 0;
   fail = false;
+  states = new Map<string, string>();
+  replays = 0;
+  retryFailure?: Error;
   async getJob(id: string) {
     const data = this.jobs.get(id);
-    return data ? { data } : null;
+    if (!data) return null;
+    return {
+      data,
+      getState: async () => this.states.get(id) ?? "waiting",
+      retry: async (state: "failed") => {
+        assert.equal(state, "failed");
+        if (this.states.get(id) !== "failed")
+          throw new Error("Job is no longer failed");
+        if (this.retryFailure) throw this.retryFailure;
+        this.replays++;
+        this.states.set(id, "waiting");
+      },
+    };
   }
   async add(
     name: string,
@@ -145,4 +160,53 @@ test("queue unavailable rejects rather than acknowledging and retry can then suc
   queue.fail = false;
   await producer.publish("shop-a", event);
   assert.equal(queue.jobs.size, 1);
+});
+
+test("only an exact replay requeues a failed checkout under the original job ID", async () => {
+  const queue = new InMemoryQueue();
+  const producer = new WooCheckoutQueueProducer(queue);
+  const { jobId } = await producer.publish("shop-a", event);
+  const original = queue.jobs.get(jobId);
+  queue.states.set(jobId, "failed");
+
+  await assert.rejects(
+    producer.publish("shop-a", {
+      ...event,
+      checkout: { ...event.checkout, total: "19.99" },
+    }),
+    WooCheckoutReplayConflict,
+  );
+  assert.equal(queue.replays, 0);
+  const results = await Promise.all([
+    producer.publish("shop-a", event),
+    producer.publish("shop-a", event),
+  ]);
+  assert.deepEqual(
+    results.map((result) => result.jobId),
+    [jobId, jobId],
+  );
+  assert.equal(results.filter((result) => !result.duplicate).length, 1);
+  assert.equal(queue.replays, 1);
+  assert.equal(queue.adds, 1);
+  assert.equal(queue.jobs.get(jobId), original);
+
+  queue.states.set(jobId, "completed");
+  assert.equal((await producer.publish("shop-a", event)).duplicate, true);
+  assert.equal(queue.replays, 1);
+});
+
+test("a failed replay or vanished retained checkout remains retryable", async () => {
+  const queue = new InMemoryQueue();
+  const producer = new WooCheckoutQueueProducer(queue);
+  const { jobId } = await producer.publish("shop-a", event);
+  queue.states.set(jobId, "failed");
+  queue.retryFailure = new Error("retry write failed");
+  await assert.rejects(producer.publish("shop-a", event), queue.retryFailure);
+  queue.states.set(jobId, "unknown");
+  await assert.rejects(
+    producer.publish("shop-a", event),
+    /enqueue_unverifiable/,
+  );
+  assert.equal(queue.replays, 0);
+  assert.equal(queue.adds, 1);
 });

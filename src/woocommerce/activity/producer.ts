@@ -1,11 +1,15 @@
 import { createHash } from "node:crypto";
 import type { WooCheckoutEvent, WooCheckoutJob } from "./contract.js";
 
+interface RetainedWooCaptureJob {
+  data: { contentDigest?: unknown };
+  getState(): Promise<string>;
+  retry(state: "failed"): Promise<void>;
+}
+
 /** Redis persistence is injected, not embedded in the HTTP route. */
 export interface WooCaptureQueueClient<Job> {
-  getJob(
-    jobId: string,
-  ): Promise<{ data: { contentDigest?: unknown } } | undefined | null>;
+  getJob(jobId: string): Promise<RetainedWooCaptureJob | undefined | null>;
   add(
     name: string,
     data: Job,
@@ -66,11 +70,7 @@ export class WooCaptureQueueProducer<Event extends { eventId: string }> {
     const contentDigest = wooCaptureContentDigest(event);
     const existing = await this.queue.getJob(jobId);
     if (existing)
-      return this.retainedOutcome(
-        existing.data.contentDigest,
-        contentDigest,
-        jobId,
-      );
+      return this.acceptRetained(existing, contentDigest, jobId, true);
 
     const payload = { ...event, shopId, contentDigest };
     await this.queue.add(this.jobName, payload, {
@@ -83,14 +83,37 @@ export class WooCaptureQueueProducer<Event extends { eventId: string }> {
     // BullMQ may return an already-retained job for concurrent identical IDs.
     const retained = await this.queue.getJob(jobId);
     if (!retained) throw new Error("woo_capture_enqueue_unverifiable");
-    if (retained.data.contentDigest !== contentDigest)
-      throw new WooCheckoutReplayConflict();
-    return { duplicate: false, jobId };
+    return this.acceptRetained(retained, contentDigest, jobId, false);
   }
 
-  private retainedOutcome(digest: unknown, expected: string, jobId: string) {
-    if (digest !== expected) throw new WooCheckoutReplayConflict();
-    return { duplicate: true, jobId };
+  private async acceptRetained(
+    job: RetainedWooCaptureJob,
+    expected: string,
+    jobId: string,
+    duplicate: boolean,
+  ) {
+    if (job.data.contentDigest !== expected)
+      throw new WooCheckoutReplayConflict();
+    const state = await job.getState();
+    if (state === "unknown")
+      throw new Error("woo_capture_enqueue_unverifiable");
+    if (state !== "failed") return { duplicate, jobId };
+
+    try {
+      // Keep the original event and attempt counters. A replay must not grant
+      // the job a fresh automatic retry budget.
+      await job.retry("failed");
+      return { duplicate: false, jobId };
+    } catch (error) {
+      // Another copy of the same request may have replayed the job first.
+      const current = await this.queue.getJob(jobId);
+      if (!current) throw error;
+      if (current.data.contentDigest !== expected)
+        throw new WooCheckoutReplayConflict();
+      const currentState = await current.getState();
+      if (currentState === "failed" || currentState === "unknown") throw error;
+      return { duplicate: true, jobId };
+    }
   }
 }
 

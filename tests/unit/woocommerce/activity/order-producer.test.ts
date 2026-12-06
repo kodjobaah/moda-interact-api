@@ -21,9 +21,24 @@ class OrderQueue implements WooOrderQueueClient {
   jobs = new Map<string, WooOrderJob>();
   calls = 0;
   unavailable = false;
+  states = new Map<string, string>();
+  replays = 0;
+  retryFailure?: Error;
   async getJob(jobId: string) {
     const data = this.jobs.get(jobId);
-    return data ? { data } : null;
+    if (!data) return null;
+    return {
+      data,
+      getState: async () => this.states.get(jobId) ?? "waiting",
+      retry: async (state: "failed") => {
+        assert.equal(state, "failed");
+        if (this.states.get(jobId) !== "failed")
+          throw new Error("Job is no longer failed");
+        if (this.retryFailure) throw this.retryFailure;
+        this.replays++;
+        this.states.set(jobId, "waiting");
+      },
+    };
   }
   async add(
     name: string,
@@ -96,4 +111,19 @@ test("queue failures are retryable and never treated as durable acceptance", asy
   assert.equal(queue.jobs.size, 0);
   queue.unavailable = false;
   assert.equal((await producer.publish("shop-a", orderPaid)).duplicate, false);
+});
+
+test("a retained failed order event is requeued with the original order evidence", async () => {
+  const queue = new OrderQueue();
+  const producer = new WooOrderQueueProducer(queue);
+  const { jobId } = await producer.publish("shop-a", orderPaid);
+  const original = queue.jobs.get(jobId);
+  queue.states.set(jobId, "failed");
+  assert.deepEqual(await producer.publish("shop-a", orderPaid), {
+    duplicate: false,
+    jobId,
+  });
+  assert.equal(queue.replays, 1);
+  assert.equal(queue.calls, 1);
+  assert.equal(queue.jobs.get(jobId), original);
 });

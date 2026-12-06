@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Queue } from "bullmq";
+import { Queue, Worker } from "bullmq";
 import { WooInstallationAuthenticator } from "../../../../src/auth/woo-installation/authenticator.js";
 import { digestSecret } from "../../../../src/auth/woo-installation/credential.js";
 import {
@@ -163,6 +163,35 @@ test("actual authenticated HTTP -> Woo BullMQ queue with retained dedupe and ten
     assert.equal(first?.data.shopId, "shop-a");
     assert.equal(first?.data.checkoutKey, "cart-001");
     assert.equal(first?.name, "checkout-updated");
+    // Fail the original job while retaining its identity, then replay the same
+    // authenticated HTTP event against the actual Redis producer.
+    const worker = new Worker<WooCheckoutJob>(WOO_CHECKOUT_QUEUE, null, {
+      autorun: false,
+      connection,
+    });
+    try {
+      const lock = "test-checkout-worker-lock";
+      const attempts = first?.opts.attempts ?? 1;
+      for (let i = 0; i < attempts; i++) {
+        const attempt = await worker.getNextJob(lock, { block: false });
+        assert.equal(attempt?.id, idA);
+        assert.ok(attempt);
+        await attempt.moveToFailed(
+          new Error("temporary processing failure"),
+          lock,
+          false,
+        );
+        if (i + 1 < attempts) await attempt.promote();
+      }
+    } finally {
+      await worker.close();
+    }
+    assert.equal(await first?.getState(), "failed");
+    assert.equal((await connect(port, "install-a")).status, 202);
+    const replayed = await inspect.getJob(idA);
+    assert.equal(await replayed?.getState(), "waiting");
+    assert.equal(replayed?.attemptsMade, first?.opts.attempts);
+    assert.deepEqual(replayed?.data, first?.data);
     assert.equal((await connect(port, "install-a")).status, 202);
     assert.equal(
       (
