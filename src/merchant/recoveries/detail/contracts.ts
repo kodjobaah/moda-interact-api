@@ -6,6 +6,8 @@ import {
   MessageStatus,
   MessageTranscriptionStatus,
 } from "@prisma/client";
+import type { ConversationDeliveryPreview } from "./conversation-delivery-preview.js";
+import type { ConversationTemplatePreview } from "./conversation-template-preview.js";
 
 export class RecoveryDetailIntegrityError extends Error {
   constructor() {
@@ -85,6 +87,9 @@ export interface RecoveryDetailMessage {
     type: MessageContentType;
     text: string | null;
     transcriptionStatus: MessageTranscriptionStatus | null;
+    template?: ConversationTemplatePreview;
+    imageUrl?: string;
+    parts?: ConversationDeliveryPreview[];
   };
   moderationStatus:
     "PENDING" | "ALLOW" | "BLOCK" | "REVIEW_REQUIRED" | "RETRYABLE_ERROR";

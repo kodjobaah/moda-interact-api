@@ -95,7 +95,13 @@ export function createMerchantRecoveryDetailRoute(options: {
         }
         const result =
           section === "messages"
-            ? await service.messages(principal, recoveryId, url.searchParams)
+            ? await service.messages(
+                principal,
+                recoveryId,
+                url.searchParams,
+                request.headers?.["x-moda-recovery-template-preview"] === "1",
+                request.headers?.["x-moda-recovery-message-media"] === "1",
+              )
             : section === "related"
               ? await service.related(principal, recoveryId, url.searchParams)
               : section === "outreach"

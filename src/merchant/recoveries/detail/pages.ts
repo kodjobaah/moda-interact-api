@@ -13,7 +13,14 @@ import {
   type RecoveryRelatedItem,
 } from "./contracts.js";
 import { encodeDetailCursor, type DetailNavigation } from "./cursor.js";
-import { readConversationTemplatePreviews } from "./conversation-template-preview.js";
+import {
+  projectConversationDeliveryParts,
+  projectConversationImage,
+} from "./conversation-delivery-preview.js";
+import {
+  readConversationTemplatePreviews,
+  type ConversationTemplatePreview,
+} from "./conversation-template-preview.js";
 import {
   messageModeration,
   readMessageModeration,
@@ -36,6 +43,25 @@ const messageSelect = {
 } as const satisfies Prisma.ConversationMessageSelect;
 type MessageRow = Prisma.ConversationMessageGetPayload<{
   select: typeof messageSelect;
+}>;
+
+const mediaSelect = {
+  outboundPresentation: true,
+  providerMessageId: true,
+  deliveryParts: {
+    orderBy: { ordinal: "asc" },
+    select: {
+      ordinal: true,
+      state: true,
+      payload: true,
+      acknowledgedAt: true,
+      deliveredAt: true,
+      readAt: true,
+    },
+  },
+} as const satisfies Prisma.ConversationMessageSelect;
+type MediaRow = Prisma.ConversationMessageGetPayload<{
+  select: typeof mediaSelect;
 }>;
 
 const relatedSelect = {
@@ -80,9 +106,12 @@ function olderRecovery(
 }
 
 function messageDto(
-  row: MessageRow,
+  row: MessageRow & Partial<MediaRow>,
   moderation: MessageModeration,
-  previews: ReadonlyMap<string, string | null>,
+  previews: ReadonlyMap<string, ConversationTemplatePreview | null>,
+  includeTemplatePreview: boolean,
+  includeMedia: boolean,
+  shopId: string,
 ): RecoveryDetailMessage {
   const direction = knownEnum(MessageDirection, row.direction);
   const contentType =
@@ -98,6 +127,28 @@ function messageDto(
       transcription === MessageTranscriptionStatus.COMPLETED);
   if (readable && row.content.length > 32000)
     throw new RecoveryDetailIntegrityError();
+  const preview = previews.get(row.id);
+  const showMedia = includeMedia && direction === MessageDirection.OUTBOUND;
+  const parts = showMedia
+    ? projectConversationDeliveryParts(row.deliveryParts, shopId)
+    : [];
+  const imageUrl =
+    showMedia &&
+    !parts.length &&
+    row.providerMessageId &&
+    ["SENT", "DELIVERED", "READ"].includes(row.status)
+      ? projectConversationImage(row.outboundPresentation, row.content, shopId)
+      : null;
+  const previewText = preview
+    ? [
+        preview.headerText,
+        preview.body,
+        preview.footer,
+        ...preview.buttons.map(({ label }) => label),
+      ]
+        .filter(Boolean)
+        .join("\n")
+    : preview;
   return {
     id: row.id,
     createdAt: row.createdAt.toISOString(),
@@ -107,11 +158,14 @@ function messageDto(
     content: {
       type: contentType,
       text: readable
-        ? previews.has(row.id)
-          ? (previews.get(row.id) ?? null)
-          : row.content
+        ? previewText === undefined
+          ? row.content
+          : previewText
         : null,
       transcriptionStatus: transcription,
+      ...(includeTemplatePreview && preview ? { template: preview } : {}),
+      ...(imageUrl ? { imageUrl } : {}),
+      ...(parts.length ? { parts } : {}),
     },
     delivery:
       direction === MessageDirection.OUTBOUND
@@ -132,6 +186,8 @@ export async function readMessagePage(
   recoveryId: string,
   conversationId: string,
   nav: DetailNavigation,
+  includeTemplatePreview = false,
+  includeMedia = false,
 ): Promise<RecoveryDetailPage<RecoveryDetailMessage>> {
   const descending = nav.direction === "latest" || nav.direction === "previous";
   const where: Prisma.ConversationMessageWhereInput = {
@@ -149,7 +205,7 @@ export async function readMessagePage(
       { id: descending ? "desc" : "asc" },
     ],
     take: 51,
-    select: messageSelect,
+    select: { ...messageSelect, ...(includeMedia ? mediaSelect : {}) },
   });
   const rows = fetched.slice(0, 50);
   if (descending) rows.reverse();
@@ -179,7 +235,7 @@ export async function readMessagePage(
           select: { id: true },
         })
       : Promise.resolve(null),
-    readConversationTemplatePreviews(tx, rows),
+    readConversationTemplatePreviews(tx, rows, shopId),
   ]);
   const hasFetchedDirection = fetched.length > rows.length;
   const hasPrevious = descending ? hasFetchedDirection : Boolean(opposite);
@@ -187,7 +243,14 @@ export async function readMessagePage(
   return {
     schemaVersion: 1,
     items: rows.map((row) =>
-      messageDto(row, messageModeration(row.id, moderation), previews),
+      messageDto(
+        row,
+        messageModeration(row.id, moderation),
+        previews,
+        includeTemplatePreview,
+        includeMedia,
+        shopId,
+      ),
     ),
     previousCursor: hasPrevious
       ? encodeDetailCursor(shopId, recoveryId, "messages", "previous", {

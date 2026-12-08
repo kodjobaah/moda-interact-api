@@ -293,6 +293,8 @@ export class MerchantRecoveryDetailService {
     principal: WooInstallationPrincipal,
     recoveryId: string,
     params: URLSearchParams,
+    includeTemplatePreview = false,
+    includeMedia = false,
   ): Promise<RecoveryDetailPage<RecoveryDetailMessage> | null> {
     const navigation = parseDetailNavigation(
       principal.shopId,
@@ -321,6 +323,8 @@ export class MerchantRecoveryDetailService {
           recoveryId,
           owned.conversation.id,
           navigation,
+          includeTemplatePreview,
+          includeMedia,
         );
       },
     );

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 
 type Message = {
@@ -8,6 +9,15 @@ type Message = {
 };
 
 const receiptContract = "moda.whatsapp.automated-template-parameters.v1";
+const sha256 = /^[a-f0-9]{64}$/;
+
+export type ConversationTemplatePreview = {
+  headerText: string | null;
+  imageUrl: string | null;
+  body: string;
+  footer: string | null;
+  buttons: { label: string; url: string | null }[];
+};
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -44,7 +54,60 @@ function substitute(text: unknown, values: readonly unknown[]): string | null {
   return missing || positions.size !== values.length ? null : result;
 }
 
-function render(components: unknown, parameters: Record<string, unknown>) {
+function safeUrl(value: unknown): URL | null {
+  if (typeof value !== "string" || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return (url.protocol === "https:" || url.protocol === "http:") &&
+    !url.username &&
+    !url.password
+    ? url
+    : null;
+}
+
+function compositeUrl(
+  parameters: Record<string, unknown>,
+  shopId: string,
+): string | null {
+  const media = record(parameters.outreachCompositeMedia);
+  const origin = safeUrl(media?.origin);
+  const objectKey = media?.objectKey;
+  const identity = parameters.outreachCompositeIdentity;
+  const content = parameters.outreachCompositeContent;
+  if (
+    parameters.imageHeader !== "READY_DERIVATIVE" ||
+    !origin ||
+    origin.protocol !== "https:" ||
+    origin.origin !== media?.origin ||
+    typeof objectKey !== "string" ||
+    typeof identity !== "string" ||
+    !sha256.test(identity) ||
+    typeof content !== "string" ||
+    !sha256.test(content)
+  )
+    return null;
+  const parts = objectKey.split("/");
+  const tenant = createHash("sha256").update(shopId).digest("hex");
+  if (
+    parts.length !== 11 ||
+    parts[0] !== "outreach-composites" ||
+    parts[1] !== "v1" ||
+    parts[2] !== "woocommerce" ||
+    !/^[a-z0-9][a-z0-9._~-]{0,511}$/i.test(parts[3]!) ||
+    !/^\d{4}\/\d{2}\/\d{2}$/.test(parts.slice(4, 7).join("/")) ||
+    !/^[a-z0-9_-]+$/i.test(parts[7]!) ||
+    parts[8] !== tenant ||
+    parts[9] !== identity ||
+    parts[10] !== `${content}.jpg`
+  )
+    return null;
+  return `${origin.origin}/${objectKey}`;
+}
+
+function render(
+  components: unknown,
+  parameters: Record<string, unknown>,
+  shopId: string,
+): ConversationTemplatePreview | null {
   if (!Array.isArray(components) || !Array.isArray(parameters.bodyParameters))
     return null;
   const parts = components.map(record);
@@ -60,27 +123,43 @@ function render(components: unknown, parameters: Record<string, unknown>) {
           header.text,
           parameters.textHeader == null ? [] : [parameters.textHeader],
         )
-      : undefined;
-  if (headerText === null) return null;
+      : null;
+  if (header?.format === "TEXT" && headerText === null) return null;
   const footer = parts.find((part) => part?.type === "FOOTER")?.text;
   const buttons = parts.find((part) => part?.type === "BUTTONS")?.buttons;
-  return [
+  const dynamic = Array.isArray(parameters.dynamicUrlButtons)
+    ? parameters.dynamicUrlButtons
+    : [parameters.dynamicUrlButton];
+  return {
     headerText,
+    imageUrl:
+      header?.format === "IMAGE" ? compositeUrl(parameters, shopId) : null,
     body,
-    footer,
-    ...(Array.isArray(buttons)
-      ? buttons.map((button) => record(button)?.text)
-      : []),
-  ]
-    .filter((part): part is string => typeof part === "string" && !!part)
-    .join("\n");
+    footer: typeof footer === "string" ? footer : null,
+    buttons: Array.isArray(buttons)
+      ? buttons.flatMap((entry, index) => {
+          const button = record(entry);
+          if (typeof button?.text !== "string") return [];
+          const binding = dynamic
+            .map(record)
+            .find((value) => value?.index === index);
+          const url =
+            button.type === "URL" && typeof button.url === "string"
+              ? (safeUrl(substitute(button.url, binding ? [binding.text] : []))
+                  ?.href ?? null)
+              : null;
+          return [{ label: button.text, url }];
+        })
+      : [],
+  };
 }
 
 /** Read historic provider copy by exact dispatch identity, including retired templates. */
 export async function readConversationTemplatePreviews(
   db: Pick<PrismaClient, "whatsAppTemplateMetaRegistration">,
   messages: readonly Message[],
-): Promise<Map<string, string | null>> {
+  shopId: string,
+): Promise<Map<string, ConversationTemplatePreview | null>> {
   const lookup = new Map<
     string,
     {
@@ -89,7 +168,7 @@ export async function readConversationTemplatePreviews(
       providerLanguageCode: string;
     }
   >();
-  const previews = new Map<string, string | null>();
+  const previews = new Map<string, ConversationTemplatePreview | null>();
   const requests = messages.flatMap((message) => {
     const parameters = receipt(message);
     if (!parameters) return [];
@@ -119,6 +198,7 @@ export async function readConversationTemplatePreviews(
       providerTemplateName: true,
       providerLanguageCode: true,
       componentsSnapshot: true,
+      submittedContentHash: true,
     },
   });
   const snapshots = new Map(
@@ -128,13 +208,21 @@ export async function readConversationTemplatePreviews(
         row.providerTemplateName,
         row.providerLanguageCode,
       ]),
-      row.componentsSnapshot,
+      row,
     ]),
   );
   for (const request of requests) {
+    const snapshot = snapshots.get(request.key);
+    if (
+      !snapshot ||
+      (request.parameters.templateContentHash !== undefined &&
+        request.parameters.templateContentHash !==
+          snapshot.submittedContentHash)
+    )
+      continue;
     previews.set(
       request.id,
-      render(snapshots.get(request.key), request.parameters),
+      render(snapshot.componentsSnapshot, request.parameters, shopId),
     );
   }
   return previews;

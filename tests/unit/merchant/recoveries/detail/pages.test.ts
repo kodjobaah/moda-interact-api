@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import { parseDetailNavigation } from "../../../../../src/merchant/recoveries/detail/cursor.js";
 import {
   readMessagePage,
@@ -284,4 +285,143 @@ test("failed outreach displays the localized message from its recorded dispatch"
   assert.equal(page.items[2]?.content.text, null);
   assert.equal(page.items[3]?.content.text, "Message 3");
   assert.equal(page.items[4]?.content.text, page.items[0]?.content.text);
+});
+
+test("WooCommerce opt-in returns the sent composite and rendered components", async () => {
+  const rows = makeRows(1);
+  const hash = "a".repeat(64);
+  const tenant = createHash("sha256").update("shop").digest("hex");
+  const origin = "https://media.example.com";
+  const objectKey = `outreach-composites/v1/woocommerce/store.example.com-shop~20one/2026/12/07/attempt/${tenant}/${hash}/${hash}.jpg`;
+  Object.assign(rows[0]!, {
+    dispatchProviderAccountId: "account",
+    content: JSON.stringify({
+      contract: "moda.whatsapp.automated-template-parameters.v1",
+      templateName: "recovery",
+      languageCode: "en",
+      templateContentHash: hash,
+      imageHeader: "READY_DERIVATIVE",
+      outreachCompositeMedia: { origin, objectKey },
+      outreachCompositeIdentity: hash,
+      outreachCompositeContent: hash,
+      bodyParameters: ["Snowboard"],
+      dynamicUrlButton: { index: 0, text: "checkout-1" },
+    }),
+  });
+  const tx = mockTx(rows, async () => [
+    {
+      wabaId: "account",
+      providerTemplateName: "recovery",
+      providerLanguageCode: "en",
+      submittedContentHash: hash,
+      componentsSnapshot: [
+        { type: "HEADER", format: "IMAGE" },
+        { type: "BODY", text: "Your {{1}} is waiting." },
+        { type: "FOOTER", text: "Reply STOP to opt out." },
+        {
+          type: "BUTTONS",
+          buttons: [
+            {
+              type: "URL",
+              text: "Resume",
+              url: "https://store.example.com/{{1}}",
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  const nav = { direction: "first", boundary: null } as const;
+  const legacy = await readMessagePage(tx, "shop", "rec", "conv", nav);
+  assert.equal(Object.hasOwn(legacy.items[0]!.content, "template"), false);
+  const page = await readMessagePage(tx, "shop", "rec", "conv", nav, true);
+  assert.deepEqual(page.items[0]?.content.template, {
+    headerText: null,
+    imageUrl: `${origin}/${objectKey}`,
+    body: "Your Snowboard is waiting.",
+    footer: "Reply STOP to opt out.",
+    buttons: [{ label: "Resume", url: "https://store.example.com/checkout-1" }],
+  });
+  const other = await readMessagePage(tx, "other", "rec", "conv", nav, true);
+  assert.equal(other.items[0]?.content.template?.imageUrl, null);
+});
+
+test("offers recorded message parts only to clients that request media", async () => {
+  const [row] = makeRows(1);
+  const productId = "snowboard";
+  const variantId = null;
+  const hash = (value: string) =>
+    createHash("sha256").update(value).digest("hex");
+  const contentSha256 = "a".repeat(64);
+  const objectKey = `conversation-products/v1/${hash("shop")}/${hash(JSON.stringify({ productId, variantId }))}/${contentSha256}.jpg`;
+  const publicUrl = `https://media.example.com/${objectKey}`;
+  const image = {
+    shopId: "shop",
+    productId,
+    variantId,
+    objectKey,
+    contentSha256,
+    publicUrl,
+  };
+  const tx = mockTx([
+    Object.assign(row!, {
+      deliveryParts: [
+        {
+          ordinal: 0,
+          state: "DELIVERED",
+          payload: { kind: "IMAGE", body: "Original caption", image },
+          deliveredAt: new Date("2026-10-01T00:00:00Z"),
+        },
+        {
+          ordinal: 1,
+          state: "FAILED",
+          payload: { kind: "TEXT", body: "Failed send" },
+        },
+      ],
+    }),
+  ]);
+  const nav = { direction: "latest", boundary: null } as const;
+  const old = await readMessagePage(tx, "shop", "rec", "conv", nav, true);
+  assert.equal(old.items[0]?.content.parts, undefined);
+  const page = await readMessagePage(
+    tx,
+    "shop",
+    "rec",
+    "conv",
+    nav,
+    true,
+    true,
+  );
+  assert.deepEqual(page.items[0]?.content.parts, [
+    {
+      ordinal: 0,
+      state: "DELIVERED",
+      body: "Original caption",
+      imageUrl: publicUrl,
+      hasImage: true,
+      sentAt: null,
+      deliveredAt: "2026-10-01T00:00:00.000Z",
+      readAt: null,
+    },
+    {
+      ordinal: 1,
+      state: "FAILED",
+      body: "Failed send",
+      imageUrl: null,
+      hasImage: false,
+      sentAt: null,
+      deliveredAt: null,
+      readAt: null,
+    },
+  ]);
+  const foreign = await readMessagePage(
+    tx,
+    "other",
+    "rec",
+    "conv",
+    nav,
+    true,
+    true,
+  );
+  assert.equal(foreign.items[0]?.content.parts?.[0]?.imageUrl, null);
 });

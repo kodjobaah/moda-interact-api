@@ -1,5 +1,6 @@
 import {
   CheckoutRecoveryStatus,
+  ConversationDeliveryPartState,
   MessageContentType,
   MessageDirection,
   MessageSenderType,
@@ -223,6 +224,63 @@ function isPage<T>(
   );
 }
 
+function isPreviewUrl(value: unknown, image = false): boolean {
+  if (value === null) return true;
+  if (typeof value !== "string" || value.length > 16384 || !URL.canParse(value))
+    return false;
+  const url = new URL(value);
+  return (
+    !url.username &&
+    !url.password &&
+    (url.protocol === "https:" || (!image && url.protocol === "http:"))
+  );
+}
+
+function isTemplatePreview(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    hasKeys(value, ["headerText", "imageUrl", "body", "footer", "buttons"]) &&
+    isStringOrNull(value.headerText, 32000) &&
+    isPreviewUrl(value.imageUrl, true) &&
+    typeof value.body === "string" &&
+    value.body.length <= 32000 &&
+    isStringOrNull(value.footer, 32000) &&
+    Array.isArray(value.buttons) &&
+    value.buttons.length <= 10 &&
+    value.buttons.every(
+      (button: unknown) =>
+        isObject(button) &&
+        hasKeys(button, ["label", "url"]) &&
+        typeof button.label === "string" &&
+        button.label.length <= 512 &&
+        isPreviewUrl(button.url),
+    )
+  );
+}
+
+function isDeliveryPart(value: unknown, index: number): boolean {
+  return (
+    isObject(value) &&
+    hasKeys(value, [
+      "ordinal",
+      "state",
+      "body",
+      "imageUrl",
+      "hasImage",
+      "sentAt",
+      "deliveredAt",
+      "readAt",
+    ]) &&
+    value.ordinal === index &&
+    isEnum(ConversationDeliveryPartState, value.state) &&
+    isStringOrNull(value.body, 32000) &&
+    typeof value.hasImage === "boolean" &&
+    (value.imageUrl === null ||
+      (value.hasImage && isPreviewUrl(value.imageUrl, true))) &&
+    [value.sentAt, value.deliveredAt, value.readAt].every(isDateOrNull)
+  );
+}
+
 function isMessage(value: unknown): value is RecoveryDetailMessage {
   if (
     !isObject(value) ||
@@ -250,7 +308,26 @@ function isMessage(value: unknown): value is RecoveryDetailMessage {
     (value.moderationReasonCode !== null &&
       !SAFE_MODERATION_REASON.has(value.moderationReasonCode as string)) ||
     !isObject(value.content) ||
-    !hasKeys(value.content, ["type", "text", "transcriptionStatus"]) ||
+    !hasKeys(value.content, [
+      "type",
+      "text",
+      "transcriptionStatus",
+      ...["template", "imageUrl", "parts"].filter((key) =>
+        Object.hasOwn(value.content as object, key),
+      ),
+    ]) ||
+    (value.content.imageUrl !== undefined &&
+      (value.direction !== MessageDirection.OUTBOUND ||
+        typeof value.content.imageUrl !== "string" ||
+        !isPreviewUrl(value.content.imageUrl, true))) ||
+    (value.content.parts !== undefined &&
+      (value.direction !== MessageDirection.OUTBOUND ||
+        !Array.isArray(value.content.parts) ||
+        !value.content.parts.length ||
+        !value.content.parts.every(isDeliveryPart))) ||
+    (value.content.template !== undefined &&
+      (value.direction !== MessageDirection.OUTBOUND ||
+        !isTemplatePreview(value.content.template))) ||
     !isEnum(MessageContentType, value.content.type) ||
     !isStringOrNull(value.content.text, 32000) ||
     !isEnumOrNull(MessageTranscriptionStatus, value.content.transcriptionStatus)
