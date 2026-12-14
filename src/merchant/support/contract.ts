@@ -1,6 +1,7 @@
 import { AuthoredSupportBodySchema } from "@modainteract/moda-interact-shared/merchant-communications";
 
 export const SUPPORT_PATH = "/v1/merchant/support/messages";
+export const SUPPORT_ARCHIVE_PATH = SUPPORT_PATH + "/archive-read";
 export const SUPPORT_READ_PATH =
   /^\/v1\/merchant\/support\/messages\/([^/]+)\/read$/;
 export const MAX_SUPPORT_BODY_BYTES = 32_768;
@@ -36,7 +37,12 @@ export class SupportIntegrityError extends Error {
   }
 }
 export type SupportPageSize = 10 | 25 | 50;
-export type SupportQuery = { page: number; pageSize: SupportPageSize };
+export type SupportView = "conversation" | "updates" | "archived";
+export type SupportQuery = {
+  page: number;
+  pageSize: SupportPageSize;
+  view?: SupportView;
+};
 export type SupportComposeInput = { body: string; actionId: string };
 export type SupportMessage = {
   id: string;
@@ -76,16 +82,30 @@ export type SupportReadResponse = {
 export function parseSupportQuery(query: URLSearchParams): SupportQuery {
   const keys = [...query.keys()];
   if (
-    keys.some((k) => k !== "page" && k !== "pageSize") ||
+    keys.some((k) => k !== "page" && k !== "pageSize" && k !== "view") ||
     query.getAll("page").length > 1 ||
-    query.getAll("pageSize").length > 1
+    query.getAll("pageSize").length > 1 ||
+    query.getAll("view").length > 1
+  )
+    throw new SupportRequestError(400, "invalid_request");
+  const view = query.get("view");
+  if (
+    view !== null &&
+    view !== "conversation" &&
+    view !== "updates" &&
+    view !== "archived"
   )
     throw new SupportRequestError(400, "invalid_request");
   const p = query.get("page") ?? "1",
-    s = query.get("pageSize") ?? "25";
+    s =
+      query.get("pageSize") ?? (view && view !== "conversation" ? "10" : "25");
   if (!/^[1-9][0-9]{0,5}$/.test(p) || !["10", "25", "50"].includes(s))
     throw new SupportRequestError(400, "invalid_request");
-  return { page: Number(p), pageSize: Number(s) as SupportPageSize };
+  return {
+    page: Number(p),
+    pageSize: Number(s) as SupportPageSize,
+    ...(view ? { view } : {}),
+  };
 }
 export function parseSupportCompose(value: unknown): SupportComposeInput {
   if (!value || Array.isArray(value) || typeof value !== "object")

@@ -15,7 +15,7 @@ paths:
       security: &wooAuth
         - InstallationBearer: []
           InstallationId: []
-      summary: Shop-scoped chronological Support history, including SYSTEM notices
+      summary: Shop-scoped support conversation, active updates or archived updates
       parameters:
         - {
             name: page,
@@ -25,8 +25,13 @@ paths:
         - {
             name: pageSize,
             in: query,
-            schema: { type: integer, enum: [10, 25, 50], default: 25 },
+            schema: { type: integer, enum: [10, 25, 50] },
+            description: Defaults to 10 for system updates and 25 otherwise.,
           }
+        - name: view
+          in: query
+          schema: { type: string, enum: [conversation, updates, archived] }
+          description: Omit for the original mixed chronological history of unarchived messages.
       responses:
         "200":
           description: Bounded page; Shop SUSPENDED is allowed for read only
@@ -61,6 +66,21 @@ paths:
         "403": { $ref: "#/components/responses/Unavailable" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
+        "500": { $ref: "#/components/responses/InternalError" }
+  /v1/merchant/support/messages/archive-read:
+    post:
+      operationId: archiveReadWooSupportUpdates
+      security: *wooAuth
+      summary: Archive this shop's read system updates
+      description: Requires an empty request body. A retry counts only updates newly archived by that request.
+      responses:
+        "200":
+          description: Count of system updates archived
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ArchiveReceipt" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/InternalError" }
   /v1/merchant/support/messages/{messageId}/read:
     post:
@@ -119,6 +139,13 @@ components:
         schemaVersion: { type: integer, const: 1 }
         messageId: { type: string, pattern: "^[A-Za-z0-9_-]{1,191}$" }
         readAt: { type: string, format: date-time }
+    ArchiveReceipt:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, archived]
+      properties:
+        schemaVersion: { type: integer, const: 1 }
+        archived: { type: integer, minimum: 0 }
     SupportPage:
       type: object
       additionalProperties: false

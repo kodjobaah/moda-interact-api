@@ -8,6 +8,7 @@ import { sendNoStoreJson } from "../../http/response.js";
 import {
   SUPPORT_PATH,
   SUPPORT_READ_PATH,
+  SUPPORT_ARCHIVE_PATH,
   SupportConflictError,
   SupportIntegrityError,
   SupportNotFoundError,
@@ -47,7 +48,10 @@ export function createMerchantSupportRoutes(options: {
             ? "compose"
             : match && request.method === "POST"
               ? "mark_read"
-              : null;
+              : url.pathname === SUPPORT_ARCHIVE_PATH &&
+                  request.method === "POST"
+                ? "archive"
+                : null;
       if (!operation) return false;
       const started = now();
       try {
@@ -91,6 +95,15 @@ export function createMerchantSupportRoutes(options: {
             outcome.created ? 201 : 200,
             outcome.response,
           );
+        } else if (operation === "archive") {
+          const archived = await commands.archiveReadUpdates(principal);
+          if (!Number.isSafeInteger(archived) || archived < 0)
+            throw new SupportIntegrityError();
+          logger.info("merchant.support.archive_read_updates", {
+            shopId: principal.shopId,
+            archived,
+          });
+          sendNoStoreJson(response, 200, { schemaVersion: 1, archived });
         } else {
           const messageId = match?.[1] ?? "";
           if (!validSupportMessageId(messageId))

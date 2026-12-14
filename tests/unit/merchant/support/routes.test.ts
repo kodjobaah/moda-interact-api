@@ -4,6 +4,7 @@ import test from "node:test";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { WooUnauthenticatedError } from "../../../../src/auth/woo-installation/authenticator.js";
 import {
+  SUPPORT_ARCHIVE_PATH,
   SupportConflictError,
   SupportIntegrityError,
   SupportNotFoundError,
@@ -94,6 +95,12 @@ function make(error?: Error, loggerThrows = false, readResult: unknown = page) {
         if (error) throw error;
         return marked;
       },
+      async archiveReadUpdates(requestPrincipal: unknown) {
+        assert.deepEqual(requestPrincipal, principal);
+        calls.push("archive");
+        if (error) throw error;
+        return 3;
+      },
     } as never,
     logger: {
       info(...args: unknown[]) {
@@ -110,6 +117,27 @@ function make(error?: Error, loggerThrows = false, readResult: unknown = page) {
   });
   return { route, calls, logs };
 }
+test("archive uses the authenticated installation and rejects caller-supplied scope", async () => {
+  const context = make();
+  const accepted = response();
+  await context.route.handle(
+    request("POST", SUPPORT_ARCHIVE_PATH),
+    accepted.out,
+  );
+  assert.equal(accepted.get().code, 200);
+  assert.equal(accepted.get().headers["cache-control"], "no-store");
+  assert.deepEqual(accepted.get().payload, { schemaVersion: 1, archived: 3 });
+  for (const invalid of [
+    request("POST", SUPPORT_ARCHIVE_PATH + "?shopId=other"),
+    request("POST", SUPPORT_ARCHIVE_PATH, "{}", ["content-length", "2"]),
+  ]) {
+    const rejected = response();
+    await context.route.handle(invalid, rejected.out);
+    assert.equal(rejected.get().code, 400);
+  }
+  assert.equal(context.calls.filter((call) => call === "archive").length, 1);
+});
+
 test("GET, compose and mark-read are Woo-authenticated and cache-disabled", async () => {
   const a = make(),
     out = response();

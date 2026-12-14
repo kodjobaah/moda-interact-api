@@ -390,6 +390,53 @@ test(
       const marked = await commands.markRead(a, admin.id);
       assert.deepEqual(await commands.markRead(a, admin.id), marked);
       assert.equal((await read.read(a, { page: 1, pageSize: 10 })).unread, 1);
+      const activeQuery = { page: 1, pageSize: 10, view: "updates" } as const;
+      const archivedQuery = { ...activeQuery, view: "archived" } as const;
+      const active = await read.read(a, activeQuery);
+      assert.equal(active.unread, 1);
+      assert.ok(active.items.every((item) => item.kind === "SYSTEM"));
+      assert.equal((await read.read(a, archivedQuery)).total, 0);
+      const bThread = await db.merchantSupportThread.findUniqueOrThrow({
+        where: { shopId: bShop.id },
+      });
+      const otherUpdate = await db.merchantSupportMessage.create({
+        data: {
+          threadId: bThread.id,
+          kind: "SYSTEM",
+          state: "AVAILABLE",
+          originalBody: "Another store's update",
+          sourceLanguageTag: "en-GB",
+          systemCode: "WHATSAPP_CONSENT_REQUIRED",
+          systemVersion: "v1",
+          availableAt: new Date(),
+          readAt: new Date(),
+        },
+      });
+      const archiveCounts = await Promise.all([
+        commands.archiveReadUpdates(a),
+        commands.archiveReadUpdates(a),
+      ]);
+      const archived = await read.read(a, archivedQuery);
+      assert.equal(archiveCounts[0]! + archiveCounts[1]!, archived.total);
+      assert.deepEqual(
+        archived.items.map((item) => item.id),
+        active.items.filter((item) => item.readAt).map((item) => item.id),
+      );
+      assert.deepEqual(
+        (await read.read(a, activeQuery)).items.map((item) => item.id),
+        [system.id],
+      );
+      assert.equal(
+        (await read.read(b, activeQuery)).items[0]?.id,
+        otherUpdate.id,
+      );
+      const conversation = await read.read(a, {
+        page: 1,
+        pageSize: 25,
+        view: "conversation",
+      });
+      assert.ok(conversation.items.every((item) => item.kind !== "SYSTEM"));
+      assert.ok(conversation.items.some((item) => item.id === admin.id));
       await db.shop.update({
         where: { id: aShop.id },
         data: { status: "SUSPENDED" },
@@ -413,6 +460,10 @@ test(
       });
       await assert.rejects(
         read.read(a, { page: 1, pageSize: 25 }),
+        WooUnauthenticatedError,
+      );
+      await assert.rejects(
+        commands.archiveReadUpdates(a),
         WooUnauthenticatedError,
       );
       await assert.rejects(

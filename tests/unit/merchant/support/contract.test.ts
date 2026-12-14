@@ -20,6 +20,11 @@ test("page and pageSize are exact bounded values with no extra query parameters"
       parseSupportQuery(new URLSearchParams(`page=2&pageSize=${size}`)),
       { page: 2, pageSize: size },
     );
+  assert.deepEqual(parseSupportQuery(new URLSearchParams("view=updates")), {
+    page: 1,
+    pageSize: 10,
+    view: "updates",
+  });
   for (const bad of [
     "page=0",
     "page=1000000",
@@ -30,6 +35,8 @@ test("page and pageSize are exact bounded values with no extra query parameters"
     "pageSize=25&pageSize=10",
     "shopId=other",
     "page=01",
+    "view=everything",
+    "view=updates&view=archived",
   ]) {
     assert.throws(
       () => parseSupportQuery(new URLSearchParams(bad)),

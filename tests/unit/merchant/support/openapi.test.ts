@@ -5,6 +5,7 @@ import { parse } from "yaml";
 import {
   MAX_SUPPORT_BODY_BYTES,
   SUPPORT_PATH,
+  SUPPORT_ARCHIVE_PATH,
   parseSupportCompose,
   parseSupportQuery,
 } from "../../../../src/merchant/support/contract.js";
@@ -37,11 +38,16 @@ test("ARCH-035-API-020 OpenAPI describes all runtime paths, schemas and Woo-only
   };
   assert.deepEqual(
     Object.keys(spec.paths).sort(),
-    [SUPPORT_PATH, `${SUPPORT_PATH}/{messageId}/read`].sort(),
+    [
+      SUPPORT_PATH,
+      SUPPORT_ARCHIVE_PATH,
+      `${SUPPORT_PATH}/{messageId}/read`,
+    ].sort(),
   );
   for (const command of [
     spec.paths[SUPPORT_PATH]?.get,
     spec.paths[SUPPORT_PATH]?.post,
+    spec.paths[SUPPORT_ARCHIVE_PATH]?.post,
     spec.paths[`${SUPPORT_PATH}/{messageId}/read`]?.post,
   ]) {
     assert.ok(command);
@@ -64,6 +70,10 @@ test("ARCH-035-API-020 OpenAPI describes all runtime paths, schemas and Woo-only
     "schemaVersion",
     "messageId",
     "readAt",
+  ]);
+  assert.deepEqual(spec.components.schemas.ArchiveReceipt?.required, [
+    "schemaVersion",
+    "archived",
   ]);
   assert.deepEqual(spec.components.schemas.SupportPage?.required, [
     "schemaVersion",

@@ -169,6 +169,31 @@ export class MerchantSupportCommandService {
     return outcome;
   }
 
+  async archiveReadUpdates(
+    principal: WooInstallationPrincipal,
+  ): Promise<number> {
+    return this.database.$transaction(async (tx) => {
+      await assertSupportInstallation(tx, principal, {
+        write: false,
+        allowSuspended: true,
+      });
+      return tx.$executeRaw(Prisma.sql`
+        WITH eligible AS MATERIALIZED (
+          SELECT m."id"
+          FROM "support"."MerchantSupportMessage" m
+          JOIN "support"."MerchantSupportThread" t ON t."id"=m."threadId"
+          WHERE t."shopId"=${principal.shopId}
+            AND m."kind"='SYSTEM' AND m."state"='AVAILABLE'
+            AND m."readAt" IS NOT NULL AND m."archivedAt" IS NULL
+          ORDER BY m."id" ASC FOR UPDATE OF m
+        )
+        UPDATE "support"."MerchantSupportMessage" m
+        SET "archivedAt"=NOW(),"updatedAt"=NOW()
+        FROM eligible e WHERE m."id"=e."id" AND m."archivedAt" IS NULL
+      `);
+    });
+  }
+
   /** Does not mutate readAt after the first successful mark, including retries. */
   async markRead(
     principal: WooInstallationPrincipal,

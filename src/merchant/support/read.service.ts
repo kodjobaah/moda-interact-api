@@ -43,13 +43,27 @@ function safeCode(value: string | null, max: number): string | null {
     : null;
 }
 
-/** Matches Shopify's ascending history, visibility, and translation display rules. */
+/** Matches Shopify's view filters, display order and translation rules. */
 export class MerchantSupportReadService {
   constructor(private readonly database: SupportDatabase) {}
   async read(
     principal: WooInstallationPrincipal,
     query: SupportQuery,
   ): Promise<SupportPage> {
+    const visibility = Prisma.sql`${VISIBLE_SCOPED} AND ${
+      query.view === "conversation"
+        ? Prisma.sql`"kind" IN ('MERCHANT', 'ADMINISTRATIVE')`
+        : query.view === "archived"
+          ? Prisma.sql`"kind" = 'SYSTEM' AND "archivedAt" IS NOT NULL`
+          : query.view === "updates"
+            ? Prisma.sql`"kind" = 'SYSTEM' AND "archivedAt" IS NULL`
+            : Prisma.sql`"archivedAt" IS NULL`
+    }`;
+    const pageOrder = query.view ? Prisma.sql`DESC` : Prisma.sql`ASC`;
+    const displayOrder =
+      query.view === "updates" || query.view === "archived"
+        ? Prisma.sql`DESC`
+        : Prisma.sql`ASC`;
     return this.database.$transaction(
       async (tx) => {
         await assertSupportInstallation(tx, principal, {
@@ -60,18 +74,19 @@ export class MerchantSupportReadService {
         WITH scoped AS MATERIALIZED (
           SELECT m."id",m."threadId",m."kind",m."state",m."originalBody",m."sourceLanguageTag",
             m."displayLanguageTag",m."systemCode",m."systemVersion",m."createdAt",m."readAt",
-            m."checkoutRecoveryId"
+            m."checkoutRecoveryId",m."archivedAt"
           FROM "support"."MerchantSupportMessage" m
           INNER JOIN "support"."MerchantSupportThread" t ON t."id"=m."threadId"
           WHERE t."shopId"=${principal.shopId}
         ), aggregate AS (
-          SELECT COUNT(*) FILTER (WHERE ${VISIBLE_SCOPED})::bigint AS total,
+          SELECT COUNT(*)::bigint AS total,
             COUNT(*) FILTER (WHERE "kind" IN ('ADMINISTRATIVE','SYSTEM')
               AND "state"='AVAILABLE' AND "readAt" IS NULL)::bigint AS unread
-          FROM scoped
+          FROM scoped WHERE ${visibility}
         ), page AS (
-          SELECT scoped.* FROM scoped WHERE ${VISIBLE_SCOPED}
-          ORDER BY "createdAt" ASC,"id" ASC LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}
+          SELECT scoped.* FROM scoped WHERE ${visibility}
+          ORDER BY "createdAt" ${pageOrder},"id" ${pageOrder}
+          LIMIT ${query.pageSize} OFFSET ${(query.page - 1) * query.pageSize}
         )
         SELECT page."id",page."kind",page."state",page."originalBody",page."sourceLanguageTag",
           page."displayLanguageTag",page."systemCode",page."systemVersion",page."createdAt",page."readAt",
@@ -86,7 +101,7 @@ export class MerchantSupportReadService {
         LEFT JOIN "support"."MerchantSupportThread" t ON t."id"=page."threadId"
         LEFT JOIN "commerce"."CheckoutRecovery" r
           ON r."id"=page."checkoutRecoveryId" AND r."shopId"=t."shopId"
-        ORDER BY page."createdAt" ASC,page."id" ASC
+        ORDER BY page."createdAt" ${displayOrder},page."id" ${displayOrder}
       `);
         const total = safeCount(rows[0]?.total ?? 0n);
         return {
