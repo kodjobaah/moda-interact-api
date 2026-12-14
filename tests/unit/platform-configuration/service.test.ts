@@ -34,7 +34,8 @@ function sealed(
     | "commerce.connectionKeys"
     | "messaging.meta"
     | "messaging.sender"
-    | "woocommerce.billing",
+    | "woocommerce.billing"
+    | "woocommerce.billingEnvironment",
   version: number,
   payload: unknown,
 ) {
@@ -298,8 +299,9 @@ test("Meta secret purpose: strict fields, AAD purpose binding and no generic sec
       "readMerchantKnowledgeUploadPolicy",
       "requireMerchantKnowledgeR2Configuration",
       "readMessagingSenderWabaId",
+      "readWooBillingEnvironment",
       "requireCommerceConnectionSecurity",
-    "requireGoogleTranslationKey",
+      "requireGoogleTranslationKey",
       "requireMetaWebhookSecrets",
       "requireWooBillingCredentials",
     ].sort(),
@@ -505,4 +507,25 @@ test("sealed messaging sender reader returns only current trusted WABA identity"
   }
   set("test", key, sealed("test", key, 3, sender), 4);
   await fails(service.readMessagingSenderWabaId(), "UNSEAL_FAILED");
+});
+
+test("Woo billing environment is deployment-scoped, versioned and strictly validated", async () => {
+  const { service, set } = fixture();
+  const key = "woocommerce.billingEnvironment";
+  set("production", key, { environment: "production" });
+  assert.equal(await service.readWooBillingEnvironment(), null);
+  set("test", key, { environment: "sandbox" });
+  assert.deepEqual(await service.readWooBillingEnvironment(), {
+    environment: "sandbox",
+    version: 1,
+  });
+  set("test", key, { environment: "production" }, 2);
+  assert.deepEqual(await service.readWooBillingEnvironment(), {
+    environment: "production",
+    version: 2,
+  });
+  set("test", key, { environment: "https://example.com" }, 3);
+  await fails(service.readWooBillingEnvironment(), "INVALID_VALUE");
+  set("test", key, { environment: "production", apiKey: "extra" }, 4);
+  await fails(service.readWooBillingEnvironment(), "INVALID_VALUE");
 });

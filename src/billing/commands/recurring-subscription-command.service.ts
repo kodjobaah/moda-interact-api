@@ -30,25 +30,22 @@ type ProviderClient = Pick<
   WooBillingClient,
   "createSubscription" | "switchSubscription" | "cancelSubscription"
 >;
-type ProviderSource = ProviderClient | (() => Promise<ProviderClient>);
+type ConfiguredProvider = ProviderClient &
+  Partial<Pick<WooBillingClient, "environment">>;
+type ProviderSource = ConfiguredProvider | (() => Promise<ConfiguredProvider>);
 
 export class RecurringSubscriptionCommandService {
   private readonly intentPersistence: RecurringIntentPersistence;
-  private readonly outcomePersistence: RecurringOutcomePersistence;
 
   constructor(
-    database: BillingDatabase,
+    private readonly database: BillingDatabase,
     private readonly provider: ProviderSource,
-    providerEnvironment: WooBillingConfig["environment"],
+    private readonly providerEnvironment?: WooBillingConfig["environment"],
     planResolver: MaterializedPlanResolver = new InitialWooFreeActivationService(),
   ) {
     this.intentPersistence = new RecurringIntentPersistence(
       database,
       planResolver,
-    );
-    this.outcomePersistence = new RecurringOutcomePersistence(
-      database,
-      providerEnvironment,
     );
   }
 
@@ -91,12 +88,18 @@ export class RecurringSubscriptionCommandService {
     requestKey: string,
     merchantPricingPlanId?: string,
   ): Promise<RecurringCommandResponse> {
-    let provider: ProviderClient;
+    let provider: ConfiguredProvider;
+    let environment: WooBillingConfig["environment"];
     try {
       provider =
         typeof this.provider === "function"
           ? await this.provider()
           : this.provider;
+      const selectedEnvironment =
+        provider.environment ?? this.providerEnvironment;
+      if (!selectedEnvironment)
+        throw new Error("billing_configuration_unavailable");
+      environment = selectedEnvironment;
     } catch (cause) {
       // Failure occurs before an intent is persisted or any provider request is made.
       throw new RecurringBillingCommandError(
@@ -107,6 +110,10 @@ export class RecurringSubscriptionCommandService {
         { cause },
       );
     }
+    const outcomePersistence = new RecurringOutcomePersistence(
+      this.database,
+      environment,
+    );
     const intent = await this.intentPersistence.persistIntent(
       principal,
       kind,
@@ -114,18 +121,18 @@ export class RecurringSubscriptionCommandService {
       merchantPricingPlanId,
     );
     if (intent.replay)
-      return this.outcomePersistence.replayOperation(intent.operation);
+      return outcomePersistence.replayOperation(intent.operation);
 
     if (kind === "CANCEL") {
       try {
         await provider.cancelSubscription(intent.operation.providerReference!);
       } catch (error) {
-        return this.outcomePersistence.failProviderOperation(
+        return outcomePersistence.failProviderOperation(
           intent.operation.id,
           error,
         );
       }
-      return this.outcomePersistence.confirmCancellation(intent.operation.id);
+      return outcomePersistence.confirmCancellation(intent.operation.id);
     }
 
     let evidence: { id: string; confirmationUrl: string };
@@ -147,20 +154,17 @@ export class RecurringSubscriptionCommandService {
               intent.operation.providerReference!,
               body,
             );
-      evidence = this.outcomePersistence.validateSubscriptionEvidence(
+      evidence = outcomePersistence.validateSubscriptionEvidence(
         response,
         kind,
         intent.operation.providerReference,
       );
     } catch (error) {
-      return this.outcomePersistence.failProviderOperation(
+      return outcomePersistence.failProviderOperation(
         intent.operation.id,
         error,
       );
     }
-    return this.outcomePersistence.confirmSubscription(
-      intent.operation,
-      evidence,
-    );
+    return outcomePersistence.confirmSubscription(intent.operation, evidence);
   }
 }

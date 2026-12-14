@@ -111,6 +111,12 @@ export function createApiPlatformConfigurationReader(input: {
   }
   return Object.freeze({
     requireGoogleTranslationKey: () => service().requireGoogleTranslationKey(),
+    readWooBillingEnvironment: () =>
+      observedRead(
+        "woocommerce.billingEnvironment",
+        "read_billing_environment",
+        () => service().readWooBillingEnvironment(),
+      ),
     requireWooBillingCredentials: () =>
       observedRead("woocommerce.billing", "require_billing_credentials", () =>
         service().requireWooBillingCredentials(),

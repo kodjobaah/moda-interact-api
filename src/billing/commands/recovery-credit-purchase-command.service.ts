@@ -29,35 +29,38 @@ export { RecoveryCreditPurchaseCommandError } from "./recovery-credit-command-er
 
 type BillingDatabase = Pick<PrismaClient, "$transaction">;
 type ProviderClient = Pick<WooBillingClient, "createCharge">;
-type ProviderSource = ProviderClient | (() => Promise<ProviderClient>);
+type ConfiguredProvider = ProviderClient &
+  Partial<Pick<WooBillingClient, "environment">>;
+type ProviderSource = ConfiguredProvider | (() => Promise<ConfiguredProvider>);
 
 export class RecoveryCreditPurchaseCommandService {
   constructor(
-    database: BillingDatabase,
+    private readonly database: BillingDatabase,
     private readonly provider: ProviderSource,
-    providerEnvironment: WooBillingConfig["environment"],
+    private readonly providerEnvironment?: WooBillingConfig["environment"],
   ) {
     this.intentPersistence = new RecoveryCreditIntentPersistence(database);
-    this.outcomePersistence = new RecoveryCreditOutcomePersistence(
-      database,
-      providerEnvironment,
-    );
   }
 
   private readonly intentPersistence: RecoveryCreditIntentPersistence;
-  private readonly outcomePersistence: RecoveryCreditOutcomePersistence;
 
   async initiate(
     principal: WooInstallationPrincipal,
     requestKey: string,
     merchantPricingUsageEventId: string,
   ): Promise<RecoveryCreditPurchaseCommandResponse> {
-    let provider: ProviderClient;
+    let provider: ConfiguredProvider;
+    let environment: WooBillingConfig["environment"];
     try {
       provider =
         typeof this.provider === "function"
           ? await this.provider()
           : this.provider;
+      const selectedEnvironment =
+        provider.environment ?? this.providerEnvironment;
+      if (!selectedEnvironment)
+        throw new Error("billing_configuration_unavailable");
+      environment = selectedEnvironment;
     } catch (cause) {
       // No purchase or provider-operation row may be created without credentials.
       throw new RecoveryCreditPurchaseCommandError(
@@ -69,6 +72,10 @@ export class RecoveryCreditPurchaseCommandService {
         { cause },
       );
     }
+    const outcomePersistence = new RecoveryCreditOutcomePersistence(
+      this.database,
+      environment,
+    );
     const intent = await this.intentPersistence.persistIntent(
       principal,
       requestKey,
@@ -84,11 +91,11 @@ export class RecoveryCreditPurchaseCommandService {
         price: formatUsdMinorUnits(operation.quotedAmountMinor!),
         return_url: createWooReturnUrl(intent.canonicalSiteUrl, operation.id),
       };
-      evidence = this.outcomePersistence.validateChargeResponse(
+      evidence = outcomePersistence.validateChargeResponse(
         await provider.createCharge(body),
       );
     } catch (error) {
-      const outcome = await this.outcomePersistence.failProviderOperation(
+      const outcome = await outcomePersistence.failProviderOperation(
         operation,
         error,
       );
@@ -96,10 +103,7 @@ export class RecoveryCreditPurchaseCommandService {
     }
 
     return operationResponse(
-      await this.outcomePersistence.confirmProviderOperation(
-        operation,
-        evidence,
-      ),
+      await outcomePersistence.confirmProviderOperation(operation, evidence),
     );
   }
 }

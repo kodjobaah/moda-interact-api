@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { resolveWooBillingConfiguration } from "../../../../src/composition/woo-billing-configuration.js";
+import { wooBillingTarget } from "../../../../src/woocommerce/billing/woo-billing-config.js";
+import type { WooBillingEnvironmentPolicy } from "../../../../src/platform-configuration/service.js";
 import { RecurringSubscriptionCommandService } from "../../../../src/billing/commands/recurring-subscription-command.service.js";
 import { RecoveryCreditPurchaseCommandService } from "../../../../src/billing/commands/recovery-credit-purchase-command.service.js";
 import { RecurringBillingCommandError } from "../../../../src/billing/commands/recurring-command-error.js";
@@ -22,12 +25,10 @@ test("new recurring and one-time commands fail before persistence when sealed cr
   const recurring = new RecurringSubscriptionCommandService(
     database as never,
     missing,
-    "sandbox",
   );
   const oneTime = new RecoveryCreditPurchaseCommandService(
     database as never,
     missing,
-    "sandbox",
   );
   for (const command of [
     () => recurring.create({} as never, "key", "plan"),
@@ -53,4 +54,84 @@ test("new recurring and one-time commands fail before persistence when sealed cr
   );
   assert.equal(resolutions, 4);
   assert.equal(transactions, 0);
+});
+
+test("billing resolves saved policy per operation and falls back only when absent", async () => {
+  const events: [string, Record<string, unknown> | undefined][] = [];
+  const capture = (event: string, fields?: Record<string, unknown>) => {
+    events.push([event, fields]);
+  };
+  const logger = { info: capture, warn: capture };
+  const fallback = wooBillingTarget("production");
+  let policy: WooBillingEnvironmentPolicy | null = {
+    environment: "sandbox",
+    version: 2,
+  };
+  let credentialReads = 0;
+  const reader = {
+    readWooBillingEnvironment: async () => policy,
+    requireWooBillingCredentials: async () => {
+      credentialReads++;
+      return { apiKey: "key-canary", apiSecret: "secret-canary" };
+    },
+  };
+
+  const sandbox = await resolveWooBillingConfiguration(
+    reader,
+    fallback,
+    logger,
+    "command",
+  );
+  assert.equal(
+    sandbox.baseUrl,
+    "https://sandbox.woocommerce.com/wp-json/wccom/billing/1.0/",
+  );
+  assert.deepEqual(events.at(-1), [
+    "billing.woocommerce.configuration.selected",
+    {
+      purpose: "command",
+      providerEnvironment: "sandbox",
+      providerBaseUrl: sandbox.baseUrl,
+      environmentSource: "platform_configuration",
+      configurationVersion: 2,
+      credentialsConfigurationKey: "woocommerce.billing",
+    },
+  ]);
+
+  policy = { environment: "production", version: 3 };
+  const production = await resolveWooBillingConfiguration(
+    reader,
+    null,
+    logger,
+    "webhook",
+  );
+  assert.equal(production.baseUrl, fallback.baseUrl);
+
+  policy = null;
+  assert.equal(
+    (await resolveWooBillingConfiguration(reader, fallback, logger, "command"))
+      .environment,
+    "production",
+  );
+  assert.equal(events.at(-1)?.[1]?.environmentSource, "environment_variable");
+  await assert.rejects(
+    resolveWooBillingConfiguration(reader, null, logger, "command"),
+    /billing_configuration_unavailable/,
+  );
+  await assert.rejects(
+    resolveWooBillingConfiguration(
+      {
+        ...reader,
+        readWooBillingEnvironment: async () => {
+          throw new Error("invalid_policy");
+        },
+      },
+      fallback,
+      logger,
+      "command",
+    ),
+    /invalid_policy/,
+  );
+  assert.equal(credentialReads, 3);
+  assert.doesNotMatch(JSON.stringify(events), /key-canary|secret-canary/);
 });

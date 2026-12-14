@@ -12,7 +12,7 @@ const sandbox = {
   apiSecret: "test-secret",
 };
 
-test("Woo billing endpoint selection is deployment-only; legacy env credentials are ignored", () => {
+test("Woo billing deployment fallback selects a fixed endpoint; legacy env credentials are ignored", () => {
   assert.equal(loadWooBillingConfig({}), null);
   assert.equal(
     loadWooBillingConfig({
@@ -334,5 +334,40 @@ test("provider diagnostics preserve original causes, status and safe messages wi
       assert.doesNotMatch(JSON.stringify(error.diagnostics), /private|body/);
       return true;
     },
+  );
+});
+
+test("billing request logs include endpoint templates and response status without credentials or provider IDs", async () => {
+  const events: [string, Record<string, unknown> | undefined][] = [];
+  const capture = (event: string, fields?: Record<string, unknown>) => {
+    events.push([event, fields]);
+  };
+  const client = new WooBillingClient(
+    sandbox,
+    async (input) => {
+      assert.equal(
+        String(input),
+        sandbox.baseUrl + "subscriptions/provider-id-canary",
+      );
+      return new Response(null, { status: 401 });
+    },
+    { info: capture, warn: capture },
+  );
+  await assert.rejects(
+    client.cancelSubscription("provider-id-canary"),
+    WooBillingProviderError,
+  );
+  const fields = {
+    method: "DELETE",
+    endpoint: sandbox.baseUrl + "subscriptions/:subscriptionId",
+    providerEnvironment: "sandbox",
+  };
+  assert.deepEqual(events, [
+    ["billing.woocommerce.provider.request", fields],
+    ["billing.woocommerce.provider.response", { ...fields, httpStatus: 401 }],
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify(events),
+    /test-key|test-secret|provider-id-canary/,
   );
 });

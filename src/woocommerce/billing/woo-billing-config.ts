@@ -10,7 +10,7 @@ export interface WooBillingConfig extends WooBillingTarget {
   apiSecret: string;
 }
 
-/** Provider endpoint selection is deployment-owned; both credentials are database-owned. */
+/** Render fallback for deployments that have no saved billing environment. */
 export function loadWooBillingConfig(
   environment: Readonly<Record<string, string | undefined>>,
 ): WooBillingTarget | null {
@@ -22,6 +22,12 @@ export function loadWooBillingConfig(
   ) {
     throw new Error("WOO_BILLING_ENVIRONMENT must be sandbox or production");
   }
+  return wooBillingTarget(selectedEnvironment);
+}
+
+export function wooBillingTarget(
+  selectedEnvironment: WooBillingTarget["environment"],
+): WooBillingTarget {
   return Object.freeze({
     environment: selectedEnvironment,
     baseUrl:

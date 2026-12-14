@@ -1,4 +1,7 @@
-import { sanitizeLogFields } from "@modainteract/moda-interact-shared/logging";
+import {
+  sanitizeLogFields,
+  type StructuredLogger,
+} from "@modainteract/moda-interact-shared/logging";
 import type { WooBillingConfig } from "./woo-billing-config.js";
 
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -42,7 +45,12 @@ export class WooBillingClient {
   constructor(
     private readonly config: WooBillingConfig,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly logger?: Pick<StructuredLogger, "info" | "warn">,
   ) {}
+
+  get environment(): WooBillingConfig["environment"] {
+    return this.config.environment;
+  }
 
   createSubscription(body: WooSubscriptionRequest): Promise<unknown> {
     return this.request("POST", "subscriptions", body);
@@ -79,9 +87,19 @@ export class WooBillingClient {
       `${this.config.apiKey}:${this.config.apiSecret}`,
       "utf8",
     ).toString("base64");
+    const url = new URL(path, this.config.baseUrl);
+    const endpoint = path.startsWith("subscriptions/")
+      ? new URL("subscriptions/:subscriptionId", this.config.baseUrl).href
+      : url.href;
+    const requestFields = {
+      method,
+      endpoint,
+      providerEnvironment: this.environment,
+    };
+    this.logger?.info("billing.woocommerce.provider.request", requestFields);
     let response: Response;
     try {
-      response = await this.fetchImpl(new URL(path, this.config.baseUrl), {
+      response = await this.fetchImpl(url, {
         method,
         headers: {
           authorization: `Basic ${authorization}`,
@@ -93,6 +111,10 @@ export class WooBillingClient {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (cause) {
+      this.logger?.warn(
+        "billing.woocommerce.provider.transport_failed",
+        requestFields,
+      );
       throw this.failure(
         "OUTCOME_UNKNOWN",
         "PROVIDER_TRANSPORT_ERROR",
@@ -100,6 +122,11 @@ export class WooBillingClient {
         cause,
       );
     }
+
+    this.logger?.info("billing.woocommerce.provider.response", {
+      ...requestFields,
+      httpStatus: response.status,
+    });
 
     if (response.status < 200 || response.status >= 300) {
       const outcome =

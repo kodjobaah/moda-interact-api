@@ -12,7 +12,10 @@ import { RecurringSubscriptionCommandService } from "../billing/commands/recurri
 import { RecoveryCreditPurchaseCommandService } from "../billing/commands/recovery-credit-purchase-command.service.js";
 import { createBillingCommandRoutes } from "../billing/commands/routes.js";
 import { WooBillingClient } from "../woocommerce/billing/woo-billing-client.js";
-import type { ApiPlatformConfigurationReader } from "../platform-configuration/service.js";
+import {
+  resolveWooBillingConfiguration,
+  type WooBillingConfigurationReader,
+} from "./woo-billing-configuration.js";
 
 /** Read and command routes use the same installed principal but retain independent request validation. */
 export function createBillingRoutes(options: {
@@ -20,21 +23,22 @@ export function createBillingRoutes(options: {
   authenticator: WooInstallationAuthenticator;
   logger: StructuredLogger;
   wooBilling: RuntimeConfig["wooBilling"];
-  platformConfiguration?: Pick<
-    ApiPlatformConfigurationReader,
-    "requireWooBillingCredentials"
-  >;
+  platformConfiguration?: WooBillingConfigurationReader;
 }): readonly ApiRouteHandler[] {
-  const { prisma, authenticator, logger, wooBilling } = options;
-  const resolveWooBillingClient = wooBilling
-    ? async () => {
-        if (!options.platformConfiguration)
-          throw new Error("billing_configuration_unavailable");
-        // Fetch one atomic credential pair on each command; no provider call inside a DB transaction.
-        const credentials =
-          await options.platformConfiguration.requireWooBillingCredentials();
-        return new WooBillingClient({ ...wooBilling, ...credentials });
-      }
+  const { prisma, authenticator, logger, wooBilling, platformConfiguration } =
+    options;
+  const resolveWooBillingClient = platformConfiguration
+    ? async () =>
+        new WooBillingClient(
+          await resolveWooBillingConfiguration(
+            platformConfiguration,
+            wooBilling,
+            logger,
+            "command",
+          ),
+          fetch,
+          logger,
+        )
     : undefined;
   return [
     createWooPurchaseHistoryRoute({
@@ -52,19 +56,17 @@ export function createBillingRoutes(options: {
       logger,
     }),
     createBillingCommandRoutes({
-      ...(resolveWooBillingClient && wooBilling
+      ...(resolveWooBillingClient
         ? {
             recurringSubscriptionCommandService:
               new RecurringSubscriptionCommandService(
                 prisma,
                 resolveWooBillingClient,
-                wooBilling.environment,
               ),
             recoveryCreditPurchaseCommandService:
               new RecoveryCreditPurchaseCommandService(
                 prisma,
                 resolveWooBillingClient,
-                wooBilling.environment,
               ),
           }
         : {}),

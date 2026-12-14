@@ -15,6 +15,7 @@ import { createWooCheckoutActivityRoute } from "../woocommerce/activity/routes.j
 import type { WooCheckoutPublisher } from "../woocommerce/activity/producer.js";
 import type { WooOrderPublisher } from "../woocommerce/activity/order-producer.js";
 import type { ApiPlatformConfigurationReader } from "../platform-configuration/service.js";
+import { resolveWooBillingConfiguration } from "./woo-billing-configuration.js";
 import { createTransactionMessagingSenderFactory } from "../platform-configuration/composition.js";
 import { WooRecoveryTemplateProvisioner } from "../merchant/recovery-templates/provisioner.js";
 import { createWooConsentRoute } from "../woocommerce/consent/routes.js";
@@ -49,7 +50,8 @@ export function createWooRoutes(options: {
   recoveryRestore: ApiRouteHandler;
   restRead?: ApiRouteHandler;
 } {
-  const { prisma, config, authenticator, logger } = options;
+  const { prisma, config, authenticator, logger, platformConfiguration } =
+    options;
   const installation = createWooInstallationRoutes({
     mode: config.woocommerceConnectionMode,
     connectionService: new WooInstallationConnectionService(
@@ -69,15 +71,17 @@ export function createWooRoutes(options: {
     logger,
   });
   const billingWebhook = createWooBillingWebhookRoute({
-    ...(config.wooBilling
+    ...(platformConfiguration
       ? {
-          resolveApiSecret: async () => {
-            if (!options.platformConfiguration)
-              throw new Error("billing_configuration_unavailable");
-            return (
-              await options.platformConfiguration.requireWooBillingCredentials()
-            ).apiSecret;
-          },
+          resolveApiSecret: async () =>
+            (
+              await resolveWooBillingConfiguration(
+                platformConfiguration,
+                config.wooBilling,
+                logger,
+                "webhook",
+              )
+            ).apiSecret,
         }
       : {}),
     receiptService: new WooBillingWebhookReceiptService(

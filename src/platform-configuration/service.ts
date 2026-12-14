@@ -14,7 +14,12 @@ import {
   type MerchantKnowledgeUploadPolicy,
   type MerchantKnowledgeR2Configuration,
 } from "./contracts.js";
-import { configurationError, type ApiConfigurationKey } from "./errors.js";
+import {
+  ApiPlatformConfigurationError,
+  configurationError,
+  type ApiConfigurationKey,
+} from "./errors.js";
+import type { WooBillingTarget } from "../woocommerce/billing/woo-billing-config.js";
 import {
   assertApiDeploymentEnvironment,
   readApiPlatformConfiguration,
@@ -36,10 +41,16 @@ export type WooBillingCredentials = Readonly<{
   apiSecret: string;
 }>;
 
+export type WooBillingEnvironmentPolicy = Readonly<{
+  environment: WooBillingTarget["environment"];
+  version: number;
+}>;
+
 export interface ApiPlatformConfigurationReader {
   /** Fetch the current, complete sealed provider pair; no cache or environment fallback. */
   requireGoogleTranslationKey(): Promise<string>;
   requireWooBillingCredentials(): Promise<WooBillingCredentials>;
+  readWooBillingEnvironment(): Promise<WooBillingEnvironmentPolicy | null>;
   readMerchantKnowledgeUploadPolicy(): Promise<MerchantKnowledgeUploadPolicy>;
   /** Purpose-scoped server-only access to both R2 credentials and policy. */
   requireMerchantKnowledgeR2Configuration(): Promise<MerchantKnowledgeR2Configuration>;
@@ -99,6 +110,31 @@ export function createApiPlatformConfigurationService(
       )
         configurationError(key, "INVALID_VALUE");
       return value.apiKey;
+    },
+    async readWooBillingEnvironment(): Promise<WooBillingEnvironmentPolicy | null> {
+      const key = "woocommerce.billingEnvironment";
+      try {
+        const { value, version } = await readApiPlatformConfiguration(
+          deps.database,
+          deps.environment,
+          key,
+        );
+        if (
+          !isClosedObject(value, ["environment"]) ||
+          (value.environment !== "sandbox" &&
+            value.environment !== "production")
+        ) {
+          configurationError(key, "INVALID_VALUE");
+        }
+        return Object.freeze({ environment: value.environment, version });
+      } catch (error) {
+        if (
+          error instanceof ApiPlatformConfigurationError &&
+          error.code === "MISSING"
+        )
+          return null;
+        throw error;
+      }
     },
     async requireWooBillingCredentials(): Promise<WooBillingCredentials> {
       const key: ApiConfigurationKey = "woocommerce.billing";
