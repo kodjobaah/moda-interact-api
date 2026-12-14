@@ -30,7 +30,7 @@ export { RecoveryCreditPurchaseCommandError } from "./recovery-credit-command-er
 type BillingDatabase = Pick<PrismaClient, "$transaction">;
 type ProviderClient = Pick<WooBillingClient, "createCharge">;
 type ConfiguredProvider = ProviderClient &
-  Partial<Pick<WooBillingClient, "environment">>;
+  Partial<Pick<WooBillingClient, "environment" | "confirmationOrigin">>;
 type ProviderSource = ConfiguredProvider | (() => Promise<ConfiguredProvider>);
 
 export class RecoveryCreditPurchaseCommandService {
@@ -75,6 +75,7 @@ export class RecoveryCreditPurchaseCommandService {
     const outcomePersistence = new RecoveryCreditOutcomePersistence(
       this.database,
       environment,
+      provider.confirmationOrigin,
     );
     const intent = await this.intentPersistence.persistIntent(
       principal,

@@ -205,6 +205,9 @@ test("recurring billing OpenAPI documents only the exact authenticated command c
     "confirmationUrl",
   ]);
   assert.equal(cancellationResult.properties?.confirmationUrl?.type, "null");
+  assert.ok(confirmationResult.properties?.confirmationOrigin);
+  assert.ok(purchaseResult.properties?.confirmationOrigin);
+  assert.equal(cancellationResult.properties?.confirmationOrigin, undefined);
   assert.equal(commandError.additionalProperties, false);
   assert.ok(commandError.properties?.providerErrorCode);
   assert.ok(commandError.properties?.purchaseId);

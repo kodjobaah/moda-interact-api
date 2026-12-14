@@ -6,7 +6,10 @@ import {
   type PrismaClient,
 } from "@prisma/client";
 import { WooBillingProviderError } from "../../woocommerce/billing/woo-billing-client.js";
-import type { WooBillingConfig } from "../../woocommerce/billing/woo-billing-config.js";
+import {
+  wooBillingTarget,
+  type WooBillingConfig,
+} from "../../woocommerce/billing/woo-billing-config.js";
 import { RecurringBillingCommandError } from "./recurring-command-error.js";
 import {
   containsControlCharacters,
@@ -38,7 +41,10 @@ interface SubscriptionEvidence {
 export class RecurringOutcomePersistence {
   constructor(
     private readonly database: BillingDatabase,
-    private readonly providerEnvironment: WooBillingConfig["environment"],
+    providerEnvironment: WooBillingConfig["environment"],
+    private readonly confirmationOrigin = new URL(
+      wooBillingTarget(providerEnvironment).baseUrl,
+    ).origin,
   ) {}
 
   validateSubscriptionEvidence(
@@ -48,7 +54,7 @@ export class RecurringOutcomePersistence {
   ): SubscriptionEvidence {
     const evidence = validateSubscriptionResponse(
       response,
-      this.providerEnvironment,
+      this.confirmationOrigin,
     );
     if (kind === "PLAN_SWITCH" && evidence.id !== expectedProviderReference) {
       throw new WooBillingProviderError(
@@ -328,7 +334,7 @@ function publicOperationKind(
 
 function validateSubscriptionResponse(
   value: unknown,
-  environment: WooBillingConfig["environment"],
+  confirmationOrigin: string,
 ): { id: string; confirmationUrl: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new WooBillingProviderError(
@@ -367,14 +373,12 @@ function validateSubscriptionResponse(
       { cause },
     );
   }
-  const expectedHost =
-    environment === "sandbox" ? "sandbox.woocommerce.com" : "woocommerce.com";
   if (
     confirmationUrl.protocol !== "https:" ||
-    confirmationUrl.hostname !== expectedHost ||
-    (confirmationUrl.port !== "" && confirmationUrl.port !== "443") ||
+    confirmationUrl.origin !== confirmationOrigin ||
     confirmationUrl.username ||
-    confirmationUrl.password
+    confirmationUrl.password ||
+    confirmationUrl.hash
   )
     throw new WooBillingProviderError(
       "OUTCOME_UNKNOWN",

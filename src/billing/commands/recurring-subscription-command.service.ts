@@ -31,7 +31,7 @@ type ProviderClient = Pick<
   "createSubscription" | "switchSubscription" | "cancelSubscription"
 >;
 type ConfiguredProvider = ProviderClient &
-  Partial<Pick<WooBillingClient, "environment">>;
+  Partial<Pick<WooBillingClient, "environment" | "confirmationOrigin">>;
 type ProviderSource = ConfiguredProvider | (() => Promise<ConfiguredProvider>);
 
 export class RecurringSubscriptionCommandService {
@@ -113,6 +113,7 @@ export class RecurringSubscriptionCommandService {
     const outcomePersistence = new RecurringOutcomePersistence(
       this.database,
       environment,
+      provider.confirmationOrigin,
     );
     const intent = await this.intentPersistence.persistIntent(
       principal,

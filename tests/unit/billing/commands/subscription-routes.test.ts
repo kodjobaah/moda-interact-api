@@ -27,7 +27,12 @@ const created = {
   state: "AWAITING_CONFIRMATION",
   confirmationUrl: "https://provider.example/private",
 };
-const confirmed = { ...created, state: "CONFIRMED" };
+const confirmed = {
+  ...created,
+  kind: "CANCEL",
+  state: "CONFIRMED",
+  confirmationUrl: null,
+};
 
 function recurringRecorder(calls: string[], reply: unknown = created) {
   return {
@@ -76,7 +81,9 @@ test("recurring create, switch and DELETE cancel use authenticated shop, status 
       assert.equal(response.headers.get("access-control-allow-origin"), null);
       assert.deepEqual(
         await response.json(),
-        expectedStatus === 200 ? confirmed : created,
+        expectedStatus === 200
+          ? confirmed
+          : { ...created, confirmationOrigin: "https://provider.example" },
       );
     }
   });

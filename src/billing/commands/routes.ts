@@ -1,4 +1,5 @@
 import { WooBillingProviderError } from "../../woocommerce/billing/woo-billing-client.js";
+import { wooBillingTarget } from "../../woocommerce/billing/woo-billing-config.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { StructuredLogger } from "@modainteract/moda-interact-shared/logging";
 import { validateIdempotencyKey } from "./recurring-command-primitives.js";
@@ -87,7 +88,11 @@ export function createBillingCommandRoutes({
             outcome: "success",
             durationMs: Math.max(0, now() - startedAt),
           });
-          sendJson(response, result.state === "CONFIRMED" ? 200 : 202, result);
+          sendJson(
+            response,
+            result.state === "CONFIRMED" ? 200 : 202,
+            withConfirmationOrigin(result),
+          );
         } catch (error) {
           if (error instanceof WooUnauthenticatedError) {
             sendError(response, 401, "unauthorized");
@@ -192,7 +197,11 @@ export function createBillingCommandRoutes({
             outcome: "success",
             durationMs: Math.max(0, now() - startedAt),
           });
-          sendJson(response, result.state === "CONFIRMED" ? 200 : 202, result);
+          sendJson(
+            response,
+            result.state === "CONFIRMED" ? 200 : 202,
+            withConfirmationOrigin(result),
+          );
         } catch (error) {
           if (error instanceof WooUnauthenticatedError) {
             sendError(response, 401, "unauthorized");
@@ -238,6 +247,23 @@ export function createBillingCommandRoutes({
 }
 
 // Domain-specific provider evidence; shared logging owns serialization/redaction.
+const DEFAULT_CONFIRMATION_ORIGINS = new Set([
+  new URL(wooBillingTarget("sandbox").baseUrl).origin,
+  new URL(wooBillingTarget("production").baseUrl).origin,
+]);
+
+function withConfirmationOrigin<T extends { confirmationUrl: string | null }>(
+  result: T,
+): T & { confirmationOrigin?: string } {
+  if (!result.confirmationUrl) return result;
+  // Evidence is validated against the configured provider before persistence.
+  // This also forwards the approved origin on idempotent replays.
+  const { origin } = new URL(result.confirmationUrl);
+  return DEFAULT_CONFIRMATION_ORIGINS.has(origin)
+    ? result
+    : { ...result, confirmationOrigin: origin };
+}
+
 function providerDiagnostics(error: Error): {
   providerError?: Readonly<Record<string, unknown>>;
 } {

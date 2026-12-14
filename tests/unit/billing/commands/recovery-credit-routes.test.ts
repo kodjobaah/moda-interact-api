@@ -52,7 +52,10 @@ test("recovery-credit POST uses authenticated shop, retains both status transiti
       );
       assert.equal(response.headers.get("x-content-type-options"), "nosniff");
       assert.equal(response.headers.get("access-control-allow-origin"), null);
-      assert.deepEqual(await response.json(), expected.value);
+      assert.deepEqual(await response.json(), {
+        ...expected.value,
+        confirmationOrigin: "https://provider.example",
+      });
       result = confirmed;
     }
   });

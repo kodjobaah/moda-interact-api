@@ -19,7 +19,7 @@ export async function resolveWooBillingConfiguration(
 ): Promise<WooBillingConfig> {
   const policy = await reader.readWooBillingEnvironment();
   const target = policy
-    ? wooBillingTarget(policy.environment)
+    ? wooBillingTarget(policy.environment, policy.sandboxBaseUrl)
     : deploymentFallback;
   if (!target) {
     logger.warn("billing.woocommerce.configuration.unavailable", { purpose });

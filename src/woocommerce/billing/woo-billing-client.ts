@@ -52,6 +52,10 @@ export class WooBillingClient {
     return this.config.environment;
   }
 
+  get confirmationOrigin(): string {
+    return new URL(this.config.baseUrl).origin;
+  }
+
   createSubscription(body: WooSubscriptionRequest): Promise<unknown> {
     return this.request("POST", "subscriptions", body);
   }

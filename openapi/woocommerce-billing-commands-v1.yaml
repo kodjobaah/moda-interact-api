@@ -223,7 +223,9 @@ components:
           type: string
           format: uri
           maxLength: 2048
-          description: Validated HTTPS Woo confirmation URL; purchase activation requires later verified provider evidence.
+          description: HTTPS confirmation URL validated against the configured provider. Purchase activation requires later verified provider evidence.
+        confirmationOrigin:
+          $ref: "#/components/schemas/ConfirmationOrigin"
     ConfirmationResult:
       type: object
       additionalProperties: false
@@ -237,7 +239,14 @@ components:
           type: string
           format: uri
           maxLength: 2048
-          description: Validated HTTPS Woo confirmation URL for the configured environment.
+          description: HTTPS confirmation URL validated against the configured provider.
+        confirmationOrigin:
+          $ref: "#/components/schemas/ConfirmationOrigin"
+    ConfirmationOrigin:
+      type: string
+      format: uri
+      pattern: "^https://[^/?#@]+$"
+      description: Present for a custom billing endpoint. The confirmation URL must match this exact HTTPS origin.
     CancellationResult:
       type: object
       additionalProperties: false

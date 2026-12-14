@@ -7,7 +7,10 @@ import {
 import type { RecoveryCreditPurchaseCommandResponse } from "./recovery-credit-purchase-command.service.js";
 import { RecoveryCreditPurchaseCommandError } from "./recovery-credit-command-error.js";
 import { WooBillingProviderError } from "../../woocommerce/billing/woo-billing-client.js";
-import type { WooBillingConfig } from "../../woocommerce/billing/woo-billing-config.js";
+import {
+  wooBillingTarget,
+  type WooBillingConfig,
+} from "../../woocommerce/billing/woo-billing-config.js";
 
 type BillingDatabase = Pick<PrismaClient, "$transaction">;
 
@@ -22,11 +25,14 @@ interface OperationResult {
 export class RecoveryCreditOutcomePersistence {
   constructor(
     private readonly database: BillingDatabase,
-    private readonly providerEnvironment: WooBillingConfig["environment"],
+    providerEnvironment: WooBillingConfig["environment"],
+    private readonly confirmationOrigin = new URL(
+      wooBillingTarget(providerEnvironment).baseUrl,
+    ).origin,
   ) {}
 
   validateChargeResponse(value: unknown): ChargeEvidence {
-    return validateChargeResponse(value, this.providerEnvironment);
+    return validateChargeResponse(value, this.confirmationOrigin);
   }
 
   async failProviderOperation(
@@ -256,7 +262,7 @@ function providerOutcomeError(
 
 function validateChargeResponse(
   value: unknown,
-  environment: WooBillingConfig["environment"],
+  confirmationOrigin: string,
 ): { id: string; confirmationUrl: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new WooBillingProviderError(
@@ -291,14 +297,12 @@ function validateChargeResponse(
       { cause },
     );
   }
-  const expectedHost =
-    environment === "sandbox" ? "sandbox.woocommerce.com" : "woocommerce.com";
   if (
     confirmationUrl.protocol !== "https:" ||
-    confirmationUrl.hostname !== expectedHost ||
-    (confirmationUrl.port !== "" && confirmationUrl.port !== "443") ||
+    confirmationUrl.origin !== confirmationOrigin ||
     confirmationUrl.username ||
-    confirmationUrl.password
+    confirmationUrl.password ||
+    confirmationUrl.hash
   )
     throw new WooBillingProviderError(
       "OUTCOME_UNKNOWN",

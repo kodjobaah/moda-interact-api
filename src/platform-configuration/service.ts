@@ -19,7 +19,10 @@ import {
   configurationError,
   type ApiConfigurationKey,
 } from "./errors.js";
-import type { WooBillingTarget } from "../woocommerce/billing/woo-billing-config.js";
+import {
+  parseWooBillingSandboxBaseUrl,
+  type WooBillingTarget,
+} from "../woocommerce/billing/woo-billing-config.js";
 import {
   assertApiDeploymentEnvironment,
   readApiPlatformConfiguration,
@@ -43,6 +46,7 @@ export type WooBillingCredentials = Readonly<{
 
 export type WooBillingEnvironmentPolicy = Readonly<{
   environment: WooBillingTarget["environment"];
+  sandboxBaseUrl?: string;
   version: number;
 }>;
 
@@ -120,13 +124,29 @@ export function createApiPlatformConfigurationService(
           key,
         );
         if (
-          !isClosedObject(value, ["environment"]) ||
+          (!isClosedObject(value, ["environment"]) &&
+            !isClosedObject(value, ["environment", "sandboxBaseUrl"])) ||
           (value.environment !== "sandbox" &&
             value.environment !== "production")
         ) {
           configurationError(key, "INVALID_VALUE");
         }
-        return Object.freeze({ environment: value.environment, version });
+        const sandboxBaseUrl = value.sandboxBaseUrl;
+        if (sandboxBaseUrl === undefined || sandboxBaseUrl === null) {
+          return Object.freeze({ environment: value.environment, version });
+        }
+        const url =
+          value.environment === "sandbox" &&
+          typeof sandboxBaseUrl === "string" &&
+          sandboxBaseUrl.length <= 2048
+            ? parseWooBillingSandboxBaseUrl(sandboxBaseUrl)
+            : null;
+        if (!url) configurationError(key, "INVALID_VALUE");
+        return Object.freeze({
+          environment: value.environment,
+          sandboxBaseUrl: url.href,
+          version,
+        });
       } catch (error) {
         if (
           error instanceof ApiPlatformConfigurationError &&
