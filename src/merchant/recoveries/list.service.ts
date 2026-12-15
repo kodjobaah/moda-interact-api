@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
+import { merchantVisibleWooRecovery } from "./merchant-visibility.js";
 import {
   RecoveryListIntegrityError,
   type RecoveryListItem,
@@ -76,6 +77,7 @@ function listWhere(
   query: RecoveryListQuery,
 ): Prisma.CheckoutRecoveryWhereInput {
   const where: Prisma.CheckoutRecoveryWhereInput = {
+    ...merchantVisibleWooRecovery,
     shopId,
     detectedAt: { gte: query.start, lt: query.end },
   };

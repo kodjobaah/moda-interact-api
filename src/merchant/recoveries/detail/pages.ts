@@ -13,6 +13,7 @@ import {
   type RecoveryRelatedItem,
 } from "./contracts.js";
 import { encodeDetailCursor, type DetailNavigation } from "./cursor.js";
+import { merchantVisibleWooRecovery } from "../merchant-visibility.js";
 import {
   projectConversationDeliveryParts,
   projectConversationImage,
@@ -277,6 +278,7 @@ export async function readRelatedPage(
 ): Promise<RecoveryDetailPage<RecoveryRelatedItem>> {
   const newer = nav.direction === "previous";
   const base: Prisma.CheckoutRecoveryWhereInput = {
+    AND: [merchantVisibleWooRecovery],
     shopId,
     customerId,
     id: { not: recoveryId },
