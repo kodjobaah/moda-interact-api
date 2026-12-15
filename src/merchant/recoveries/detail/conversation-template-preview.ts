@@ -124,7 +124,6 @@ function render(
           parameters.textHeader == null ? [] : [parameters.textHeader],
         )
       : null;
-  if (header?.format === "TEXT" && headerText === null) return null;
   const footer = parts.find((part) => part?.type === "FOOTER")?.text;
   const buttons = parts.find((part) => part?.type === "BUTTONS")?.buttons;
   const dynamic = Array.isArray(parameters.dynamicUrlButtons)

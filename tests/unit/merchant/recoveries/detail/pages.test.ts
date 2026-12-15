@@ -249,6 +249,9 @@ test("failed outreach displays the localized message from its recorded dispatch"
     dispatchProviderAccountId: "another-account",
   });
   Object.assign(rows[4]!, { content, dispatchProviderAccountId: "account" });
+  Object.assign(rows[4]!, {
+    content: JSON.stringify({ ...JSON.parse(content), textHeader: null }),
+  });
 
   let queries = 0;
   const tx = mockTx(rows, async ({ where }) => {
@@ -284,7 +287,10 @@ test("failed outreach displays the localized message from its recorded dispatch"
   assert.equal(page.items[1]?.content.text, content);
   assert.equal(page.items[2]?.content.text, null);
   assert.equal(page.items[3]?.content.text, "Message 3");
-  assert.equal(page.items[4]?.content.text, page.items[0]?.content.text);
+  assert.equal(
+    page.items[4]?.content.text,
+    "Still interested in 1 × Snowboard?\nResume at https://demo.example/checkout\nReply STOP to opt out.\nResume checkout",
+  );
 });
 
 test("WooCommerce opt-in returns the sent composite and rendered components", async () => {
