@@ -60,9 +60,13 @@ export class RecoveryCreditOutcomePersistence {
     )
       return result.operation;
     if (result.operation.state === BillingOperationState.FAILED) {
+      const connectionFailed =
+        result.operation.lastErrorCode === "PROVIDER_CONNECTION_FAILED";
       throw new RecoveryCreditPurchaseCommandError(
-        422,
-        "billing_provider_rejected",
+        connectionFailed ? 503 : 422,
+        connectionFailed
+          ? "billing_provider_unavailable"
+          : "billing_provider_rejected",
         result.operation.id,
         result.operation.lastErrorCode ?? undefined,
         result.operation.recoveryCreditPurchaseId ?? undefined,

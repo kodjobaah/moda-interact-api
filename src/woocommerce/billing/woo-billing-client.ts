@@ -115,13 +115,28 @@ export class WooBillingClient {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (cause) {
+      const connectionError = cause instanceof Error ? cause.cause : undefined;
+      const code =
+        connectionError instanceof Error && "code" in connectionError
+          ? connectionError.code
+          : undefined;
+      const chargeNotSent =
+        path === "charges" &&
+        (code === "ENOTFOUND" ||
+          code === "EAI_AGAIN" ||
+          (code === "ECONNREFUSED" &&
+            connectionError instanceof Error &&
+            "syscall" in connectionError &&
+            connectionError.syscall === "connect"));
       this.logger?.warn(
         "billing.woocommerce.provider.transport_failed",
         requestFields,
       );
       throw this.failure(
-        "OUTCOME_UNKNOWN",
-        "PROVIDER_TRANSPORT_ERROR",
+        chargeNotSent ? "DEFINITE_REJECTION" : "OUTCOME_UNKNOWN",
+        chargeNotSent
+          ? "PROVIDER_CONNECTION_FAILED"
+          : "PROVIDER_TRANSPORT_ERROR",
         undefined,
         cause,
       );

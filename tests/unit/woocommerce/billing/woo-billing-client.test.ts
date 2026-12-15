@@ -252,6 +252,41 @@ test("provider transport failures are ambiguous and are never automatically retr
   );
   assert.equal(attempts, 1);
 });
+test("a charge that fails before connecting is safe to start again", async () => {
+  for (const [code, syscall] of [
+    ["ENOTFOUND", "getaddrinfo"],
+    ["ECONNREFUSED", "connect"],
+    ["ECONNRESET", "read"],
+  ]) {
+    const client = new WooBillingClient(sandbox, async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error(code), { code, syscall }),
+      });
+    });
+    await assert.rejects(
+      client.createCharge({
+        name: "Credits",
+        price: "1.00",
+        return_url: "https://merchant.example/return",
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof WooBillingProviderError);
+        assert.equal(
+          error.outcome,
+          code === "ECONNRESET" ? "OUTCOME_UNKNOWN" : "DEFINITE_REJECTION",
+        );
+        assert.equal(
+          error.safeCode,
+          code === "ECONNRESET"
+            ? "PROVIDER_TRANSPORT_ERROR"
+            : "PROVIDER_CONNECTION_FAILED",
+        );
+        return true;
+      },
+    );
+  }
+});
+
 test("provider diagnostics preserve original causes, status and safe messages with credential/URL redaction", async () => {
   const transport = new Error(
     "distinct upstream connection failure Bearer hidden-value test-secret https://woocommerce.com/confirm/private",
