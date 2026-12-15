@@ -10,6 +10,7 @@ export interface RecoveryListItem {
     | "COMPLETED"
     | "EXPIRED"
     | "CANCELLED";
+  capacityBlocked?: true;
   detectedAt: string;
   lastActivityAt: string;
   totalPrice: string | null;

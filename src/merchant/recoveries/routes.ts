@@ -63,7 +63,9 @@ export function createMerchantRecoveriesRoute(options: {
         const principal = await authenticator.authenticate(request);
         if ((request.url?.length ?? 0) > 2048 || hasRequestBody(request))
           throw new InvalidRecoveryListQuery();
-        const result = await service.read(principal, url.searchParams);
+        const result = await (request.headers?.["x-moda-recovery-capacity"] === "1"
+          ? service.read(principal, url.searchParams, true)
+          : service.read(principal, url.searchParams));
         if (!isRecoveryListResponse(result))
           throw new RecoveryListIntegrityError();
         logger.info("merchant.recoveries.list.read", {

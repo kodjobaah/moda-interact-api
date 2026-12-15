@@ -24,6 +24,14 @@ const recoverySelect = {
   },
 } as const satisfies Prisma.CheckoutRecoverySelect;
 
+const recoveryCapacitySelect = {
+  ...recoverySelect,
+  outreachAttempts: {
+    where: { sequence: 1, status: "CAPACITY_BLOCKED", sentAt: null },
+    select: { id: true },
+  },
+} satisfies Prisma.CheckoutRecoverySelect;
+
 type RecoveryRow = Prisma.CheckoutRecoveryGetPayload<{
   select: typeof recoverySelect;
 }>;
@@ -34,7 +42,10 @@ function boundedText(value: string | null, maxLength: number): string | null {
   return trimmed ? trimmed.slice(0, maxLength) : null;
 }
 
-function project(row: RecoveryRow, shopId: string): RecoveryListItem {
+function project(
+  row: RecoveryRow & { outreachAttempts?: { id: string }[] },
+  shopId: string,
+): RecoveryListItem {
   if (
     !/^[A-Za-z0-9_-]{1,191}$/.test(row.id) ||
     (row.customer && row.customer.shopId !== shopId)
@@ -56,6 +67,9 @@ function project(row: RecoveryRow, shopId: string): RecoveryListItem {
   return {
     id: row.id,
     status: row.status,
+    ...(row.status === "DETECTED" && row.outreachAttempts?.length
+      ? { capacityBlocked: true }
+      : {}),
     detectedAt: row.detectedAt.toISOString(),
     lastActivityAt: row.lastExternalActivityAt.toISOString(),
     totalPrice: amount,
@@ -117,6 +131,7 @@ export class MerchantRecoveryListService {
   async read(
     principal: WooInstallationPrincipal,
     params: URLSearchParams,
+    includeCapacity = false,
   ): Promise<RecoveryListResponse> {
     return this.database.$transaction(
       async (tx: Prisma.TransactionClient) => {
@@ -181,7 +196,7 @@ export class MerchantRecoveryListService {
                 orderBy: [{ detectedAt: "desc" }, { id: "desc" }],
                 skip: (page - 1) * query.pageSize,
                 take: query.pageSize,
-                select: recoverySelect,
+                select: includeCapacity ? recoveryCapacitySelect : recoverySelect,
               });
         return {
           schemaVersion: 1,

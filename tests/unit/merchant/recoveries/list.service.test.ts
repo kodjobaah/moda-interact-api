@@ -343,3 +343,22 @@ test("the output schema rejects unknown fields, unbounded arrays and wrong pagin
     false,
   );
 });
+
+test("exposes a credit block only for detected recoveries with a blocked initial attempt", async () => {
+  const blocked = { ...recovery, status: "DETECTED", outreachAttempts: [{ id: "attempt_1" }] };
+  const { service, calls } = makeService({
+    total: 3,
+    rows: [
+      blocked,
+      { ...blocked, id: "recovery_pending", outreachAttempts: [] },
+      { ...blocked, id: "recovery_sent", status: "MESSAGE_SENT" },
+    ],
+  });
+  const result = await service.read(principal, new URLSearchParams(), true);
+  assert.equal(isRecoveryListResponse(result), true);
+  assert.deepEqual(result.items.map((item) => item.capacityBlocked), [true, undefined, undefined]);
+  assert.deepEqual((selection(calls, "page").select as Record<string, unknown>).outreachAttempts, {
+    where: { sequence: 1, status: "CAPACITY_BLOCKED", sentAt: null },
+    select: { id: true },
+  });
+});

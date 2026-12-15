@@ -40,7 +40,9 @@ function optionalText(value: unknown, maxLength: number): boolean {
 }
 
 function item(value: unknown): boolean {
+  const row = object(value);
   if (
+    !row ||
     !exact(value, [
       "id",
       "status",
@@ -49,11 +51,13 @@ function item(value: unknown): boolean {
       "totalPrice",
       "currency",
       "customer",
+      ...(Object.hasOwn(row, "capacityBlocked") ? ["capacityBlocked"] : []),
     ])
   )
     return false;
-  const row = object(value)!;
   if (
+    (Object.hasOwn(row, "capacityBlocked") &&
+      (row.capacityBlocked !== true || row.status !== "DETECTED")) ||
     typeof row.id !== "string" ||
     !/^[A-Za-z0-9_-]{1,191}$/.test(row.id) ||
     !STATUSES.has(String(row.status)) ||

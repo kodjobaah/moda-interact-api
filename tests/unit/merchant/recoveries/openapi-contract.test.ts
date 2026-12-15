@@ -49,7 +49,7 @@ test("API-009 schema fixes pagination/filter bounds and installation-only shop a
   assert.deepEqual(get.security, [{ installationBearer: [] }]);
   assert.deepEqual(
     get.parameters.map(({ name }) => name),
-    ["X-Moda-Installation-Id", "from", "to", "q", "status", "page", "pageSize"],
+    ["X-Moda-Installation-Id", "X-Moda-Recovery-Capacity", "from", "to", "q", "status", "page", "pageSize"],
   );
   assert.deepEqual(
     get.parameters.find(({ name }) => name === "pageSize")?.schema.enum,
@@ -85,6 +85,7 @@ test("API-009 schema fixes pagination/filter bounds and installation-only shop a
   assert.ok(recoveryItem);
   assert.ok(recoveryCustomer);
   assert.equal(recoveryItem.additionalProperties, false);
+  assert.equal(recoveryItem.required.includes("capacityBlocked"), false);
   assert.equal(recoveryCustomer.additionalProperties, false);
   const serialised = JSON.stringify(spec);
   for (const forbidden of [

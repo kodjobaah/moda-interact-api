@@ -24,6 +24,12 @@ paths:
             type: string
             minLength: 1
             maxLength: 128
+        - name: X-Moda-Recovery-Capacity
+          in: header
+          schema:
+            type: string
+            const: "1"
+          description: Include the credit block marker for capable merchant clients.
         - name: from
           in: query
           schema:
@@ -180,6 +186,10 @@ components:
         status:
           type: string
           enum: [DETECTED, MESSAGE_SENT, ENGAGED, COMPLETED, EXPIRED, CANCELLED]
+        capacityBlocked:
+          type: boolean
+          const: true
+          description: Initial outreach was blocked by exhausted recovery credits. Present only for detected recoveries when requested.
         detectedAt:
           type: string
           format: date-time
