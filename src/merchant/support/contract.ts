@@ -4,6 +4,8 @@ export const SUPPORT_PATH = "/v1/merchant/support/messages";
 export const SUPPORT_ARCHIVE_PATH = SUPPORT_PATH + "/archive-read";
 export const SUPPORT_READ_PATH =
   /^\/v1\/merchant\/support\/messages\/([^/]+)\/read$/;
+export const SUPPORT_TRANSLATION_PATH =
+  /^\/v1\/merchant\/support\/messages\/([^/]+)\/translation$/;
 export const MAX_SUPPORT_BODY_BYTES = 32_768;
 const MESSAGE_ID = /^[A-Za-z0-9_-]{1,191}$/;
 const ACTION_ID = /^[A-Za-z0-9_-]{1,128}$/;

@@ -39,9 +39,11 @@ import { MerchantConversationMessageAdmissionService } from "../merchant/convers
 import { MerchantConversationFollowUpService } from "../merchant/conversations/messages/follow-up.service.js";
 import { MerchantConversationSendStatusService } from "../merchant/conversations/messages/status.service.js";
 import {
+  readTranslationInput,
   suggestedReplyLanguage,
   translateConversationText,
 } from "../merchant/conversations/messages/translation.js";
+import { createMessageTranslationPreview } from "../merchant/message-translation-preview.js";
 import { createMerchantConversationMessageRoutes } from "../merchant/conversations/messages/routes.js";
 import { MerchantSupportReadService } from "../merchant/support/read.service.js";
 import {
@@ -67,6 +69,13 @@ export function createMerchantRoutes(options: {
 }): readonly ApiRouteHandler[] {
   const { prisma, authenticator, logger, environment } = options;
   const commerceEnvironment = commerceEnvironmentForApi(environment);
+  const translate = (body: Parameters<typeof translateConversationText>[0]) =>
+    translateConversationText(body, async () => {
+      if (!options.platformConfiguration)
+        throw new Error("translation_unconfigured");
+      return options.platformConfiguration.requireGoogleTranslationKey();
+    });
+  const translatePreview = createMessageTranslationPreview(prisma, translate);
   const transactionSenderFactory = createTransactionMessagingSenderFactory({
     environment,
     logger,
@@ -89,6 +98,7 @@ export function createMerchantRoutes(options: {
     }),
     createMerchantSupportRoutes({
       read: new MerchantSupportReadService(prisma),
+      translate: translatePreview,
       commands: new MerchantSupportCommandService(
         prisma,
         options.supportTranslationDispatch ?? {
@@ -141,12 +151,39 @@ export function createMerchantRoutes(options: {
             }
           : null;
       },
-      translate(body) {
-        return translateConversationText(body, async () => {
-          if (!options.platformConfiguration)
-            throw new Error("translation_unconfigured");
-          return options.platformConfiguration.requireGoogleTranslationKey();
+      translate,
+      async translateMessage(
+        shopId,
+        conversationId,
+        messageId,
+        targetLanguage,
+      ) {
+        const message = await prisma.conversationMessage.findFirst({
+          where: {
+            id: messageId,
+            conversationId,
+            direction: "INBOUND",
+            senderType: "CUSTOMER",
+            OR: [
+              { contentType: "TEXT" },
+              { contentType: "AUDIO", transcriptionStatus: "COMPLETED" },
+            ],
+            conversation: {
+              type: "RECOVERY",
+              checkoutRecovery: { shopId },
+              OR: [{ shopId }, { shopId: null }],
+            },
+          },
+          select: { content: true },
         });
+        if (!message) return null;
+        const body = readTranslationInput({
+          text: message.content,
+          targetLanguage,
+        });
+        return body
+          ? translatePreview({ kind: "recovery", id: messageId }, body)
+          : { text: "", translated: false };
       },
       admission: new MerchantConversationMessageAdmissionService(
         prisma,

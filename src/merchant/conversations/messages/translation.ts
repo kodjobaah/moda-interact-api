@@ -1,4 +1,15 @@
 type TranslationInput = { text: string; targetLanguage: string };
+const translationLanguagePattern = /^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/;
+
+export function normalizeTranslationLanguage(value: unknown): string | null {
+  if (typeof value !== "string" || !translationLanguagePattern.test(value))
+    return null;
+  const [base, suffix] = value.split("-");
+  if (base === "no" && !suffix) return "nb";
+  return suffix
+    ? `${base}-${suffix.length === 2 ? suffix.toUpperCase() : suffix[0]!.toUpperCase() + suffix.slice(1).toLowerCase()}`
+    : base!;
+}
 
 export function readTranslationInput(value: unknown): TranslationInput | null {
   if (!value || typeof value !== "object" || Object.keys(value).length !== 2)
@@ -9,7 +20,7 @@ export function readTranslationInput(value: unknown): TranslationInput | null {
     !text.trim() ||
     text.length > 4000 ||
     typeof targetLanguage !== "string" ||
-    !/^[a-z]{2,3}(?:-[A-Za-z]{2,4})?$/.test(targetLanguage)
+    !translationLanguagePattern.test(targetLanguage)
   )
     return null;
   return { text, targetLanguage };

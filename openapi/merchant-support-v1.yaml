@@ -67,6 +67,38 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "500": { $ref: "#/components/responses/InternalError" }
+  /v1/merchant/support/messages/{messageId}/translation:
+    post:
+      summary: Preview a received Support message in the merchant's language
+      security:
+        - InstallationBearer: []
+          InstallationId: []
+      parameters:
+        - in: path
+          name: messageId
+          required: true
+          schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,191}$" }
+        - in: query
+          name: targetLanguage
+          required: true
+          schema: { type: string, pattern: "^[a-z]{2,3}(-[A-Za-z]{2,4})?$" }
+      responses:
+        "200":
+          description: Read-only preview. When translation is unavailable, translated is false and text is empty.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [schemaVersion, messageId, translated, text]
+                properties:
+                  schemaVersion: { type: integer, const: 1 }
+                  messageId: { type: string }
+                  translated: { type: boolean }
+                  text: { type: string }
+        "400": { description: Invalid message identifier or language }
+        "401": { description: Invalid installation credentials }
+        "404": { description: Message unavailable to this installation }
   /v1/merchant/support/messages/archive-read:
     post:
       operationId: archiveReadWooSupportUpdates

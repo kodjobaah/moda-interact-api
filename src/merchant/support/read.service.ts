@@ -3,6 +3,7 @@ import { requiresMerchantTranslation } from "@modainteract/moda-interact-shared/
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
 import {
   SupportIntegrityError,
+  SupportNotFoundError,
   type SupportPage,
   type SupportQuery,
   type SupportMessage,
@@ -46,6 +47,38 @@ function safeCode(value: string | null, max: number): string | null {
 /** Matches Shopify's view filters, display order and translation rules. */
 export class MerchantSupportReadService {
   constructor(private readonly database: SupportDatabase) {}
+
+  async readTranslationSource(
+    principal: WooInstallationPrincipal,
+    messageId: string,
+    targetLanguage: string,
+  ) {
+    return this.database.$transaction(async (tx) => {
+      await assertSupportInstallation(tx, principal, {
+        write: false,
+        allowSuspended: true,
+      });
+      const [row] = await tx.$queryRaw<
+        {
+          originalBody: string;
+          sourceLanguageTag: string;
+          translatedBody: string | null;
+        }[]
+      >(Prisma.sql`
+        SELECT m."originalBody", m."sourceLanguageTag", tr."translatedBody"
+        FROM "support"."MerchantSupportMessage" m
+        JOIN "support"."MerchantSupportThread" t ON t."id" = m."threadId"
+        LEFT JOIN "support"."MerchantMessageTranslation" tr
+          ON tr."messageId" = m."id" AND tr."targetLanguageTag" = ${targetLanguage}
+          AND tr."status" = 'AVAILABLE'
+        WHERE t."shopId" = ${principal.shopId} AND m."id" = ${messageId}
+          AND m."kind" IN ('ADMINISTRATIVE', 'SYSTEM') AND m."state" = 'AVAILABLE'
+      `);
+      if (!row) throw new SupportNotFoundError();
+      return row;
+    });
+  }
+
   async read(
     principal: WooInstallationPrincipal,
     query: SupportQuery,

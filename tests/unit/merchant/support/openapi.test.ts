@@ -42,6 +42,7 @@ test("ARCH-035-API-020 OpenAPI describes all runtime paths, schemas and Woo-only
       SUPPORT_PATH,
       SUPPORT_ARCHIVE_PATH,
       `${SUPPORT_PATH}/{messageId}/read`,
+      `${SUPPORT_PATH}/{messageId}/translation`,
     ].sort(),
   );
   for (const command of [
@@ -49,6 +50,7 @@ test("ARCH-035-API-020 OpenAPI describes all runtime paths, schemas and Woo-only
     spec.paths[SUPPORT_PATH]?.post,
     spec.paths[SUPPORT_ARCHIVE_PATH]?.post,
     spec.paths[`${SUPPORT_PATH}/{messageId}/read`]?.post,
+    spec.paths[`${SUPPORT_PATH}/{messageId}/translation`]?.post,
   ]) {
     assert.ok(command);
     assert.ok(

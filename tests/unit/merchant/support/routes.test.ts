@@ -83,7 +83,27 @@ function make(error?: Error, loggerThrows = false, readResult: unknown = page) {
         if (error) throw error;
         return readResult;
       },
+      async readTranslationSource(
+        requestPrincipal: unknown,
+        id: string,
+        language: string,
+      ) {
+        assert.deepEqual(requestPrincipal, principal);
+        calls.push(`translation-source:${id}:${language}`);
+        if (error) throw error;
+        return {
+          originalBody: "Hello",
+          sourceLanguageTag: "en",
+          translatedBody: null,
+        };
+      },
     } as never,
+    async translate(source, input) {
+      assert.deepEqual(source, { kind: "support", id: "msg-1" });
+      assert.deepEqual(input, { text: "Hello", targetLanguage: "fr" });
+      calls.push("translate");
+      return { text: "Bonjour", translated: true };
+    },
     commands: {
       async compose() {
         calls.push("compose");
@@ -117,6 +137,35 @@ function make(error?: Error, loggerThrows = false, readResult: unknown = page) {
   });
   return { route, calls, logs };
 }
+test("translation uses the installation-scoped stored message and rejects a caller-supplied body", async () => {
+  const context = make();
+  const path =
+    "/v1/merchant/support/messages/msg-1/translation?targetLanguage=fr";
+  const accepted = response();
+  await context.route.handle(request("POST", path), accepted.out);
+  assert.equal(accepted.get().headers["cache-control"], "no-store");
+  assert.deepEqual(accepted.get().payload, {
+    schemaVersion: 1,
+    messageId: "msg-1",
+    translated: true,
+    text: "Bonjour",
+  });
+  for (const invalid of [
+    request("POST", path + "&targetLanguage=de"),
+    request("POST", path, "{}", ["content-length", "2"]),
+  ]) {
+    const rejected = response();
+    await context.route.handle(invalid, rejected.out);
+    assert.equal(rejected.get().code, 400);
+  }
+  const foreign = response();
+  await make(new SupportNotFoundError()).route.handle(
+    request("POST", path),
+    foreign.out,
+  );
+  assert.equal(foreign.get().code, 404);
+  assert.equal(context.calls.filter((call) => call === "translate").length, 1);
+});
 test("archive uses the authenticated installation and rejects caller-supplied scope", async () => {
   const context = make();
   const accepted = response();

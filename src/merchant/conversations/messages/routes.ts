@@ -4,7 +4,10 @@ import {
   WooUnauthenticatedError,
   type WooInstallationAuthenticator,
 } from "../../../auth/woo-installation/authenticator.js";
-import { readTranslationInput } from "./translation.js";
+import {
+  normalizeTranslationLanguage,
+  readTranslationInput,
+} from "./translation.js";
 import { sendNoStoreJson } from "../../../http/response.js";
 import { readConversationJson, readHumanSendRequest } from "./request.js";
 import {
@@ -48,6 +51,12 @@ export function createMerchantConversationMessageRoutes(input: {
   translate?: (
     body: NonNullable<ReturnType<typeof readTranslationInput>>,
   ) => Promise<{ text: string; translated: boolean } | null>;
+  translateMessage?: (
+    shopId: string,
+    conversationId: string,
+    messageId: string,
+    targetLanguage: string,
+  ) => Promise<{ text: string; translated: boolean } | null>;
 }) {
   return {
     async handle(
@@ -82,17 +91,48 @@ export function createMerchantConversationMessageRoutes(input: {
             (translationContext && headerHasBody(request))
           )
             throw new SendHttpError(400, "invalid_request");
-          const body = translation
-            ? readTranslationInput(await readConversationJson(request, 24_576))
+          const body: unknown = translation
+            ? await readConversationJson(request, 24_576)
             : null;
-          if (translation && !body)
+          if (
+            translation &&
+            body &&
+            typeof body === "object" &&
+            "messageId" in body
+          ) {
+            const targetLanguage = normalizeTranslationLanguage(
+              "targetLanguage" in body ? body.targetLanguage : null,
+            );
+            if (
+              Object.keys(body).length !== 2 ||
+              typeof body.messageId !== "string" ||
+              !validIdentifier(body.messageId) ||
+              !targetLanguage
+            )
+              throw new SendHttpError(400, "invalid_request");
+            const result = await input.translateMessage?.(
+              principal.shopId,
+              conversationId,
+              body.messageId,
+              targetLanguage,
+            );
+            if (!result) throw new SendHttpError(404, "not_found");
+            sendNoStoreJson(response, 200, {
+              schemaVersion: 1,
+              conversationId,
+              ...result,
+            });
+            return true;
+          }
+          const draft = readTranslationInput(body);
+          if (translation && !draft)
             throw new SendHttpError(400, "invalid_request");
           const language = await input.translationLanguage?.(
             principal.shopId,
             conversationId,
           );
           if (!language) throw new SendHttpError(404, "not_found");
-          const result = body ? await input.translate?.(body) : language;
+          const result = draft ? await input.translate?.(draft) : language;
           if (!result) {
             sendNoStoreJson(response, 503, {
               error: "translation_unavailable",

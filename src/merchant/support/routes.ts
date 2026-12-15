@@ -5,9 +5,15 @@ import {
   type WooInstallationAuthenticator,
 } from "../../auth/woo-installation/authenticator.js";
 import { sendNoStoreJson } from "../../http/response.js";
+import { requiresMerchantTranslation } from "@modainteract/moda-interact-shared/merchant-communications";
+import {
+  normalizeTranslationLanguage,
+  readTranslationInput,
+} from "../conversations/messages/translation.js";
 import {
   SUPPORT_PATH,
   SUPPORT_READ_PATH,
+  SUPPORT_TRANSLATION_PATH,
   SUPPORT_ARCHIVE_PATH,
   SupportConflictError,
   SupportIntegrityError,
@@ -30,6 +36,10 @@ export function createMerchantSupportRoutes(options: {
   read: MerchantSupportReadService;
   commands: MerchantSupportCommandService;
   logger: StructuredLogger;
+  translate?: (
+    source: { kind: "support"; id: string },
+    input: { text: string; targetLanguage: string },
+  ) => Promise<{ text: string; translated: boolean }>;
   now?: () => number;
 }) {
   const { authenticator, read, commands, logger, now = Date.now } = options;
@@ -41,17 +51,20 @@ export function createMerchantSupportRoutes(options: {
       const url = new URL(request.url ?? "/", "http://localhost");
       const isMessages = url.pathname === SUPPORT_PATH,
         match = SUPPORT_READ_PATH.exec(url.pathname);
+      const translation = SUPPORT_TRANSLATION_PATH.exec(url.pathname);
       const operation =
         isMessages && request.method === "GET"
           ? "list"
           : isMessages && request.method === "POST"
             ? "compose"
-            : match && request.method === "POST"
-              ? "mark_read"
-              : url.pathname === SUPPORT_ARCHIVE_PATH &&
-                  request.method === "POST"
-                ? "archive"
-                : null;
+            : translation && request.method === "POST"
+              ? "translate"
+              : match && request.method === "POST"
+                ? "mark_read"
+                : url.pathname === SUPPORT_ARCHIVE_PATH &&
+                    request.method === "POST"
+                  ? "archive"
+                  : null;
       if (!operation) return false;
       const started = now();
       try {
@@ -61,7 +74,9 @@ export function createMerchantSupportRoutes(options: {
         });
         if (
           (request.url?.length ?? 0) > 2048 ||
-          (operation !== "list" && url.search != "") ||
+          (operation !== "list" &&
+            operation !== "translate" &&
+            url.search !== "") ||
           (operation !== "compose" && hasRequestBody(request))
         )
           throw new SupportRequestError(400, "invalid_request");
@@ -104,6 +119,44 @@ export function createMerchantSupportRoutes(options: {
             archived,
           });
           sendNoStoreJson(response, 200, { schemaVersion: 1, archived });
+        } else if (operation === "translate") {
+          const messageId = translation![1]!;
+          const targetLanguage = normalizeTranslationLanguage(
+            url.searchParams.get("targetLanguage"),
+          );
+          if (
+            !validSupportMessageId(messageId) ||
+            !targetLanguage ||
+            [...url.searchParams.keys()].length !== 1
+          )
+            throw new SupportRequestError(400, "invalid_request");
+          const row = await read.readTranslationSource(
+            principal,
+            messageId,
+            targetLanguage,
+          );
+          const body = readTranslationInput({
+            text: row.originalBody,
+            targetLanguage,
+          });
+          const result = row.translatedBody?.trim()
+            ? { text: row.translatedBody, translated: true }
+            : body &&
+                requiresMerchantTranslation(
+                  row.sourceLanguageTag,
+                  targetLanguage,
+                )
+              ? await options.translate?.(
+                  { kind: "support", id: messageId },
+                  body,
+                )
+              : null;
+          sendNoStoreJson(response, 200, {
+            schemaVersion: 1,
+            messageId,
+            translated: result?.translated === true,
+            text: result?.translated ? result.text : "",
+          });
         } else {
           const messageId = match?.[1] ?? "";
           if (!validSupportMessageId(messageId))
