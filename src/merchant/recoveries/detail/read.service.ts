@@ -22,6 +22,10 @@ import {
 } from "./conversation-projection.js";
 import { attemptSelect, readRecoveryOutreach } from "./outreach-read.js";
 import {
+  cancellationHistorySelect,
+  projectCancellationReason,
+} from "../cancellation-reason.js";
+import {
   MAX_OUTREACH_HISTORY,
   type RecoveryOutreachProjection,
 } from "./outreach-projection.js";
@@ -187,12 +191,21 @@ export class MerchantRecoveryDetailService {
   async summary(
     principal: WooInstallationPrincipal,
     recoveryId: string,
+    includeCancellationReason = false,
   ): Promise<RecoveryDetailSummary | null> {
     return this.withOwned(
       principal,
       recoveryId,
       (tx, where) =>
-        tx.checkoutRecovery.findFirst({ where, select: recoverySelect }),
+        tx.checkoutRecovery.findFirst({
+          where,
+          select: {
+            ...recoverySelect,
+            ...(includeCancellationReason
+              ? { statusHistory: cancellationHistorySelect }
+              : {}),
+          },
+        }),
       async ({ tx, owned, timeZone }) => {
         const now = new Date();
         const [restriction, conversation] = await Promise.all([
@@ -218,6 +231,9 @@ export class MerchantRecoveryDetailService {
           timeZone,
           id: owned.id,
           status: owned.status,
+          ...(includeCancellationReason
+            ? projectCancellationReason(owned)
+            : {}),
           value,
           basket: recoveryBasket(owned.lineItems, value, owned.currency),
           conversation,

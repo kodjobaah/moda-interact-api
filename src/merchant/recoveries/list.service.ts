@@ -2,6 +2,10 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
 import { merchantVisibleWooRecovery } from "./merchant-visibility.js";
 import {
+  cancellationHistorySelect,
+  projectCancellationReason,
+} from "./cancellation-reason.js";
+import {
   RecoveryListIntegrityError,
   type RecoveryListItem,
   type RecoveryListResponse,
@@ -43,8 +47,12 @@ function boundedText(value: string | null, maxLength: number): string | null {
 }
 
 function project(
-  row: RecoveryRow & { outreachAttempts?: { id: string }[] },
+  row: RecoveryRow & {
+    outreachAttempts?: { id: string }[];
+    statusHistory?: { reason: string | null }[];
+  },
   shopId: string,
+  includeCancellationReason: boolean,
 ): RecoveryListItem {
   if (
     !/^[A-Za-z0-9_-]{1,191}$/.test(row.id) ||
@@ -67,6 +75,7 @@ function project(
   return {
     id: row.id,
     status: row.status,
+    ...(includeCancellationReason ? projectCancellationReason(row) : {}),
     ...(row.status === "DETECTED" && row.outreachAttempts?.length
       ? { capacityBlocked: true }
       : {}),
@@ -132,6 +141,7 @@ export class MerchantRecoveryListService {
     principal: WooInstallationPrincipal,
     params: URLSearchParams,
     includeCapacity = false,
+    includeCancellationReason = false,
   ): Promise<RecoveryListResponse> {
     return this.database.$transaction(
       async (tx: Prisma.TransactionClient) => {
@@ -196,7 +206,14 @@ export class MerchantRecoveryListService {
                 orderBy: [{ detectedAt: "desc" }, { id: "desc" }],
                 skip: (page - 1) * query.pageSize,
                 take: query.pageSize,
-                select: includeCapacity ? recoveryCapacitySelect : recoverySelect,
+                select: {
+                  ...(includeCapacity
+                    ? recoveryCapacitySelect
+                    : recoverySelect),
+                  ...(includeCancellationReason
+                    ? { statusHistory: cancellationHistorySelect }
+                    : {}),
+                },
               });
         return {
           schemaVersion: 1,
@@ -211,7 +228,9 @@ export class MerchantRecoveryListService {
           totalPages,
           hasPrevious: page > 1,
           hasNext: page < totalPages,
-          items: records.map((record) => project(record, principal.shopId)),
+          items: records.map((record) =>
+            project(record, principal.shopId, includeCancellationReason),
+          ),
         } satisfies RecoveryListResponse;
       },
       { isolationLevel: "RepeatableRead" },

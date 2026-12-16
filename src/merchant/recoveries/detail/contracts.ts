@@ -1,3 +1,4 @@
+import type { RecoveryCancellationReason } from "../cancellation-reason.js";
 import {
   CheckoutRecoveryStatus,
   MessageContentType,
@@ -59,6 +60,7 @@ export interface RecoveryDetailSummary {
   timeZone: string;
   id: string;
   status: CheckoutRecoveryStatus;
+  cancellationReason?: RecoveryCancellationReason;
   customer: {
     firstName: string | null;
     lastName: string | null;

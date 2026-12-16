@@ -5,6 +5,7 @@ import {
   type WooInstallationAuthenticator,
 } from "../../auth/woo-installation/authenticator.js";
 import { RecoveryListIntegrityError } from "./contract.js";
+import { cancellationReasonHeader } from "./cancellation-reason.js";
 import { InvalidRecoveryListQuery } from "./query.js";
 import { isRecoveryListResponse } from "./schema.js";
 import type { MerchantRecoveryListService } from "./list.service.js";
@@ -63,9 +64,13 @@ export function createMerchantRecoveriesRoute(options: {
         const principal = await authenticator.authenticate(request);
         if ((request.url?.length ?? 0) > 2048 || hasRequestBody(request))
           throw new InvalidRecoveryListQuery();
-        const result = await (request.headers?.["x-moda-recovery-capacity"] === "1"
-          ? service.read(principal, url.searchParams, true)
-          : service.read(principal, url.searchParams));
+        const capacity = request.headers?.["x-moda-recovery-capacity"] === "1";
+        const result = await (request.headers?.[cancellationReasonHeader] ===
+        "1"
+          ? service.read(principal, url.searchParams, capacity, true)
+          : capacity
+            ? service.read(principal, url.searchParams, true)
+            : service.read(principal, url.searchParams));
         if (!isRecoveryListResponse(result))
           throw new RecoveryListIntegrityError();
         logger.info("merchant.recoveries.list.read", {

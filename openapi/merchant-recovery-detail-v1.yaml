@@ -143,6 +143,16 @@ components:
             enum:
               [DETECTED, MESSAGE_SENT, ENGAGED, COMPLETED, EXPIRED, CANCELLED],
           }
+        cancellationReason:
+          type: string
+          enum:
+            - CHECKOUT_RESUMED
+            - ORDER_CANCELLED
+            - CHECKOUT_ALREADY_COMPLETED
+            - CHECKOUT_NOT_FOUND
+            - CHECKOUT_VERIFICATION_EXHAUSTED
+            - TEST_RECOVERY_CANCELLED
+          description: Present only for cancelled recoveries with a known reason when requested.
         value: { $ref: "#/components/schemas/Money" }
         hasConversation: { type: boolean }
         basket: { $ref: "#/components/schemas/Basket" }
@@ -318,6 +328,10 @@ paths:
       description: Read recovery summary, saved basket and conversation-control presentation; no message transcript included.
       parameters:
         - $ref: "#/components/parameters/recoveryId"
+        - name: X-Moda-Recovery-Cancellation-Reason
+          in: header
+          schema: { type: string, const: "1" }
+          description: Include the known reason for a cancelled recovery.
       responses:
         "200":
           description: Recovery summary

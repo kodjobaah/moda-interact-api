@@ -345,7 +345,11 @@ test("the output schema rejects unknown fields, unbounded arrays and wrong pagin
 });
 
 test("exposes a credit block only for detected recoveries with a blocked initial attempt", async () => {
-  const blocked = { ...recovery, status: "DETECTED", outreachAttempts: [{ id: "attempt_1" }] };
+  const blocked = {
+    ...recovery,
+    status: "DETECTED",
+    outreachAttempts: [{ id: "attempt_1" }],
+  };
   const { service, calls } = makeService({
     total: 3,
     rows: [
@@ -356,9 +360,66 @@ test("exposes a credit block only for detected recoveries with a blocked initial
   });
   const result = await service.read(principal, new URLSearchParams(), true);
   assert.equal(isRecoveryListResponse(result), true);
-  assert.deepEqual(result.items.map((item) => item.capacityBlocked), [true, undefined, undefined]);
-  assert.deepEqual((selection(calls, "page").select as Record<string, unknown>).outreachAttempts, {
-    where: { sequence: 1, status: "CAPACITY_BLOCKED", sentAt: null },
-    select: { id: true },
+  assert.deepEqual(
+    result.items.map((item) => item.capacityBlocked),
+    [true, undefined, undefined],
+  );
+  assert.deepEqual(
+    (selection(calls, "page").select as Record<string, unknown>)
+      .outreachAttempts,
+    {
+      where: { sequence: 1, status: "CAPACITY_BLOCKED", sentAt: null },
+      select: { id: true },
+    },
+  );
+});
+
+test("projects an opted-in cancelled recovery’s latest safe reason", async () => {
+  const cancelled = { ...recovery, status: "CANCELLED" };
+  const { service, calls } = makeService({
+    total: 4,
+    rows: [
+      { ...cancelled, statusHistory: [{ reason: "CHECKOUT_RESUMED" }] },
+      {
+        ...cancelled,
+        id: "recovery_cancelled",
+        statusHistory: [{ reason: "woo-order-cancelled" }],
+      },
+      {
+        ...cancelled,
+        id: "recovery_unknown",
+        statusHistory: [{ reason: "unmapped diagnostic text" }],
+      },
+      {
+        ...recovery,
+        id: "recovery_live",
+        statusHistory: [{ reason: "CHECKOUT_RESUMED" }],
+      },
+    ],
   });
+  const result = await service.read(
+    principal,
+    new URLSearchParams(),
+    false,
+    true,
+  );
+  assert.equal(isRecoveryListResponse(result), true);
+  assert.deepEqual(
+    result.items.map((item) => item.cancellationReason),
+    ["CHECKOUT_RESUMED", "ORDER_CANCELLED", undefined, undefined],
+  );
+  assert.deepEqual(
+    (selection(calls, "page").select as Record<string, unknown>).statusHistory,
+    {
+      where: { toStatus: "CANCELLED" },
+      orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
+      take: 1,
+      select: { reason: true },
+    },
+  );
+  const oldClient = await service.read(principal, new URLSearchParams());
+  assert.equal(
+    oldClient.items.some((item) => Object.hasOwn(item, "cancellationReason")),
+    false,
+  );
 });

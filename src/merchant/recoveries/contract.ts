@@ -1,3 +1,4 @@
+import type { RecoveryCancellationReason } from "./cancellation-reason.js";
 import type { RecoveryStatusFilter, RecoveryPageSize } from "./query.js";
 
 /** Provider-neutral DTO. Formatting, currencies and translations belong to the UI. */
@@ -11,6 +12,7 @@ export interface RecoveryListItem {
     | "EXPIRED"
     | "CANCELLED";
   capacityBlocked?: true;
+  cancellationReason?: RecoveryCancellationReason;
   detectedAt: string;
   lastActivityAt: string;
   totalPrice: string | null;

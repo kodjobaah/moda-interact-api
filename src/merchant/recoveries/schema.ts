@@ -1,3 +1,4 @@
+import { hasValidCancellationReason } from "./cancellation-reason.js";
 import type { RecoveryListResponse } from "./contract.js";
 
 const STATUSES = new Set([
@@ -52,12 +53,16 @@ function item(value: unknown): boolean {
       "currency",
       "customer",
       ...(Object.hasOwn(row, "capacityBlocked") ? ["capacityBlocked"] : []),
+      ...(Object.hasOwn(row, "cancellationReason")
+        ? ["cancellationReason"]
+        : []),
     ])
   )
     return false;
   if (
     (Object.hasOwn(row, "capacityBlocked") &&
       (row.capacityBlocked !== true || row.status !== "DETECTED")) ||
+    !hasValidCancellationReason(row) ||
     typeof row.id !== "string" ||
     !/^[A-Za-z0-9_-]{1,191}$/.test(row.id) ||
     !STATUSES.has(String(row.status)) ||

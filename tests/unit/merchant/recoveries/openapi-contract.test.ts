@@ -49,7 +49,17 @@ test("API-009 schema fixes pagination/filter bounds and installation-only shop a
   assert.deepEqual(get.security, [{ installationBearer: [] }]);
   assert.deepEqual(
     get.parameters.map(({ name }) => name),
-    ["X-Moda-Installation-Id", "X-Moda-Recovery-Capacity", "from", "to", "q", "status", "page", "pageSize"],
+    [
+      "X-Moda-Installation-Id",
+      "X-Moda-Recovery-Capacity",
+      "X-Moda-Recovery-Cancellation-Reason",
+      "from",
+      "to",
+      "q",
+      "status",
+      "page",
+      "pageSize",
+    ],
   );
   assert.deepEqual(
     get.parameters.find(({ name }) => name === "pageSize")?.schema.enum,

@@ -1,3 +1,4 @@
+import { hasValidCancellationReason } from "../cancellation-reason.js";
 import {
   CheckoutRecoveryStatus,
   ConversationDeliveryPartState,
@@ -155,10 +156,14 @@ export function isDetailSummary(
       "humanMessagingAllowed",
       "humanMessagingStatus",
       "milestones",
+      ...(Object.hasOwn(value, "cancellationReason")
+        ? ["cancellationReason"]
+        : []),
     ]) ||
     value.schemaVersion !== 1 ||
     !ID.test(String(value.id)) ||
     !isEnum(CheckoutRecoveryStatus, value.status) ||
+    !hasValidCancellationReason(value) ||
     !isValue(value.value) ||
     typeof value.timeZone !== "string" ||
     value.timeZone.length > 128 ||

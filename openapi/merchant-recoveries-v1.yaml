@@ -30,6 +30,10 @@ paths:
             type: string
             const: "1"
           description: Include the credit block marker for capable merchant clients.
+        - name: X-Moda-Recovery-Cancellation-Reason
+          in: header
+          schema: { type: string, const: "1" }
+          description: Include the known reason for a cancelled recovery.
         - name: from
           in: query
           schema:
@@ -186,6 +190,16 @@ components:
         status:
           type: string
           enum: [DETECTED, MESSAGE_SENT, ENGAGED, COMPLETED, EXPIRED, CANCELLED]
+        cancellationReason:
+          type: string
+          enum:
+            - CHECKOUT_RESUMED
+            - ORDER_CANCELLED
+            - CHECKOUT_ALREADY_COMPLETED
+            - CHECKOUT_NOT_FOUND
+            - CHECKOUT_VERIFICATION_EXHAUSTED
+            - TEST_RECOVERY_CANCELLED
+          description: Present only for cancelled recoveries with a known reason when requested.
         capacityBlocked:
           type: boolean
           const: true

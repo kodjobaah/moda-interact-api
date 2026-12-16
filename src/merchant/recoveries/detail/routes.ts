@@ -10,6 +10,7 @@ import {
   validRecoveryId,
 } from "./cursor.js";
 import { RecoveryDetailIntegrityError } from "./contracts.js";
+import { cancellationReasonHeader } from "../cancellation-reason.js";
 import type { MerchantRecoveryDetailService } from "./read.service.js";
 import {
   isDetailSummary,
@@ -108,7 +109,9 @@ export function createMerchantRecoveryDetailRoute(options: {
                 ? await service.outreach(principal, recoveryId)
                 : section === "delivery"
                   ? await service.delivery(principal, recoveryId)
-                  : await service.summary(principal, recoveryId);
+                  : request.headers?.[cancellationReasonHeader] === "1"
+                    ? await service.summary(principal, recoveryId, true)
+                    : await service.summary(principal, recoveryId);
         if (result === null) {
           send(response, 404, { error: "not_found" });
           return true;
