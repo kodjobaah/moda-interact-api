@@ -54,14 +54,18 @@ export function createMerchantRecoveriesRoute(options: {
       response: ServerResponse,
     ): Promise<boolean> {
       const url = new URL(request.url ?? "/", "http://localhost");
-      if (
-        request.method !== "GET" ||
-        url.pathname !== MERCHANT_RECOVERIES_ROUTE_PATH
-      )
+      const manualApproval = url.pathname === MERCHANT_RECOVERIES_ROUTE_PATH + "/manual-approval";
+      if (manualApproval
+        ? !["GET", "PUT", "POST"].includes(request.method ?? "")
+        : request.method !== "GET" || url.pathname !== MERCHANT_RECOVERIES_ROUTE_PATH)
         return false;
       const startedAt = now();
       try {
         const principal = await authenticator.authenticate(request);
+        if (manualApproval) {
+          await handleManualApproval(request, response, url, principal.shopId, service);
+          return true;
+        }
         if ((request.url?.length ?? 0) > 2048 || hasRequestBody(request))
           throw new InvalidRecoveryListQuery();
         const capacity = request.headers?.["x-moda-recovery-capacity"] === "1";
@@ -111,4 +115,52 @@ export function createMerchantRecoveriesRoute(options: {
       return true;
     },
   };
+}
+
+
+async function handleManualApproval(
+  request: IncomingMessage,
+  response: ServerResponse,
+  url: URL,
+  shopId: string,
+  service: MerchantRecoveryListService,
+) {
+  if (request.method === "GET") {
+    const page = url.searchParams.get("page") ?? "1";
+    if (hasRequestBody(request) || !/^[1-9][0-9]{0,3}$/.test(page) ||
+        [...url.searchParams].length > 1 ||
+        [...url.searchParams.keys()].some((key) => key !== "page")) {
+      throw new InvalidRecoveryListQuery();
+    }
+    const result = await service.manualApprovals(shopId, Number(page));
+    sendJson(response, result ? 200 : 409, result ?? { error: "shop_unavailable" });
+    return;
+  }
+  if (url.search) throw new InvalidRecoveryListQuery();
+  let raw = "";
+  for await (const chunk of request) {
+    raw += String(chunk);
+    if (Buffer.byteLength(raw) > 4096) throw new InvalidRecoveryListQuery();
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    throw new InvalidRecoveryListQuery();
+  }
+  if (!payload || typeof payload !== "object" || Object.keys(payload).length !== 1)
+    throw new InvalidRecoveryListQuery();
+  if (request.method === "PUT" && "enabled" in payload && typeof payload.enabled === "boolean") {
+    const updated = await service.updateManualApprovalMode(shopId, payload.enabled);
+    sendJson(response, updated ? 200 : 409, updated ? { updated } : { error: "shop_unavailable" });
+    return;
+  }
+  if (request.method === "POST" && "recoveryIds" in payload &&
+      Array.isArray(payload.recoveryIds) && payload.recoveryIds.length > 0 && payload.recoveryIds.length <= 25 &&
+      payload.recoveryIds.every((id: unknown) => typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id))) {
+    const approved = await service.approveRecovery(shopId, payload.recoveryIds);
+    sendJson(response, approved ? 202 : 409, approved ? { approved } : { error: "recovery_unavailable" });
+    return;
+  }
+  throw new InvalidRecoveryListQuery();
 }

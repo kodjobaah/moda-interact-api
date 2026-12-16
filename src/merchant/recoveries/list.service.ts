@@ -1,3 +1,4 @@
+import { approveManualRecovery, readManualApprovals, setManualApprovalMode } from "./manual-approval.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
 import { merchantVisibleWooRecovery } from "./merchant-visibility.js";
@@ -136,6 +137,18 @@ export class MerchantRecoveryListService {
     private readonly database: Pick<PrismaClient, "$transaction">,
     private readonly now: () => Date = () => new Date(),
   ) {}
+
+  async manualApprovals(shopId: string, page: number) {
+    return this.database.$transaction((tx) => readManualApprovals(tx, shopId, page));
+  }
+
+  async updateManualApprovalMode(shopId: string, enabled: boolean) {
+    return this.database.$transaction((tx) => setManualApprovalMode(tx, shopId, enabled));
+  }
+
+  async approveRecovery(shopId: string, recoveryIds: readonly string[]) {
+    return this.database.$transaction((tx) => approveManualRecovery(tx, shopId, recoveryIds));
+  }
 
   async read(
     principal: WooInstallationPrincipal,
