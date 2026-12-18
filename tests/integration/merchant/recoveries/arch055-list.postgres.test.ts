@@ -43,6 +43,18 @@ test(
         installationId: installation.id,
         credentialVersion: installation.credentialVersion,
       };
+      const detectedAt = new Date("2026-11-01T12:00:00.000Z");
+      const baseRecovery = {
+        shopId: shop.id,
+        detectedAt,
+        lastExternalActivityAt: detectedAt,
+      };
+      await db.checkoutRecovery.createMany({
+        data: [
+          { ...baseRecovery, checkoutToken: id(), status: "DETECTED" },
+          { ...baseRecovery, checkoutToken: id(), status: "EXPIRED" },
+        ],
+      });
       statements.length = 0;
       const result = await new MerchantRecoveryListService(
         db,
@@ -64,6 +76,22 @@ test(
       );
       assert.equal(recoveryStatements.length, 1);
       assert.match(recoveryStatements[0]!, /COUNT\s*\(/i);
+
+      const contacted = await db.checkoutRecovery.create({
+        data: {
+          ...baseRecovery,
+          checkoutToken: id(),
+          status: "COMPLETED",
+          messageSentAt: detectedAt,
+        },
+      });
+      const afterSend = await new MerchantRecoveryListService(
+        db,
+        () => new Date("2026-11-02T12:00:00.000Z"),
+      ).read(principal, new URLSearchParams("page=3"));
+      assert.equal(afterSend.total, 1);
+      assert.equal(afterSend.page, 1);
+      assert.deepEqual(afterSend.items.map(({ id }) => id), [contacted.id]);
     } finally {
       if (shopIds.length)
         await db.shop.deleteMany({ where: { id: { in: shopIds } } });

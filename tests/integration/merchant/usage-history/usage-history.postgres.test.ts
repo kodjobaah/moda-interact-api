@@ -120,6 +120,8 @@ test(
           customerId: ownCustomer.id,
           checkoutToken: `own-${suffix}`,
           lastExternalActivityAt: now,
+          status: "MESSAGE_SENT",
+          messageSentAt: now,
         },
       });
       const foreignRecovery = await db.checkoutRecovery.create({
@@ -128,6 +130,8 @@ test(
           customerId: foreignCustomer.id,
           checkoutToken: `foreign-${suffix}`,
           lastExternalActivityAt: now,
+          status: "MESSAGE_SENT",
+          messageSentAt: now,
         },
       });
       // Production Free writer stores the reservation ID as UsageEvent.sourceId,

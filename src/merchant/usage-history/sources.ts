@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { confirmedOutboundMessage } from "../recoveries/merchant-visibility.js";
 import { recoverySourceFromReservationKey } from "./reservation-source-key.js";
 
 export interface SourceRecovery {
@@ -196,12 +197,15 @@ export async function readUsageRecoverySources(
     select: {
       id: true,
       shopId: true,
+      status: true,
+      messageSentAt: true,
       customerId: true,
       customer: { select: { shopId: true, firstName: true, lastName: true } },
       conversation: {
         select: {
           id: true,
           shopId: true,
+          _count: { select: { messages: { where: confirmedOutboundMessage } } },
           messages: { where: { id: { in: directIds } }, select: { id: true } },
         },
       },
@@ -209,7 +213,7 @@ export async function readUsageRecoverySources(
     take: 601,
   });
   if (recoveries.length > 600) throw new Error("usage_source_result_overflow");
-  const sourceById = new Map<string, SourceRecovery>();
+  const sourceById = new Map<string, SourceRecovery & { sent: boolean }>();
   const collisions = new Set<string>();
   for (const recovery of recoveries) {
     if (
@@ -228,7 +232,14 @@ export async function readUsageRecoverySources(
         .filter(Boolean)
         .join(" ")
         .slice(0, 160) || null;
-    const value = { recoveryId: recovery.id, customerName };
+    const value = {
+      recoveryId: recovery.id,
+      customerName,
+      sent:
+        recovery.status !== "DETECTED" &&
+        (Boolean(recovery.messageSentAt) ||
+          (recovery.conversation?._count.messages ?? 0) > 0),
+    };
     const ids = [
       recovery.id,
       recovery.conversation?.id,
@@ -263,7 +274,10 @@ export async function readUsageRecoverySources(
     if (direct && canonical && direct.recoveryId !== canonical.recoveryId)
       continue;
     const resolved = canonical ?? direct;
-    if (resolved) result.set(event.id, resolved);
+    if (resolved?.sent) {
+      const { recoveryId, customerName } = resolved;
+      result.set(event.id, { recoveryId, customerName });
+    }
   }
   return result;
 }

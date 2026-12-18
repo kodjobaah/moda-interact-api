@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { projectRecoveryCustomer } from "./customer-display.js";
 
 type Database = Pick<PrismaClient, "$queryRaw">;
 const PAGE_SIZE = 25;
@@ -16,6 +17,7 @@ export async function readManualApprovals(
   db: Database,
   shopId: string,
   page: number,
+  includeCustomer = false,
 ) {
   const [settings, rows] = await Promise.all([
     db.$queryRaw<{ enabled: boolean }[]>`
@@ -29,14 +31,21 @@ export async function readManualApprovals(
         amount: string | null;
         currency: string | null;
         lineItems: unknown;
+        customerId?: string | null;
+        firstName?: string | null;
+        lastName?: string | null;
+        email?: string | null;
       }[]
     >`
-      SELECT id, "detectedAt", "totalPrice"::text AS amount, currency, "lineItems"
+      SELECT r.id, r."detectedAt", r."totalPrice"::text AS amount, r.currency, r."lineItems"
+        ${includeCustomer ? Prisma.sql`, c.id AS "customerId", c."firstName", c."lastName", c.email` : Prisma.empty}
       FROM "commerce"."CheckoutRecovery" r
-      WHERE "shopId" = ${shopId} AND status = 'DETECTED'
-        AND (("manualApprovalRequestedAt" IS NOT NULL AND "manualApprovalGrantedAt" IS NULL)
+      ${includeCustomer ? Prisma.sql`LEFT JOIN "commerce"."Customer" c
+        ON c.id = r."customerId" AND c."shopId" = r."shopId"` : Prisma.empty}
+      WHERE r."shopId" = ${shopId} AND r.status = 'DETECTED'
+        AND ((r."manualApprovalRequestedAt" IS NOT NULL AND r."manualApprovalGrantedAt" IS NULL)
           OR (${capacityRetryEligible}))
-      ORDER BY "detectedAt" DESC, id DESC
+      ORDER BY r."detectedAt" DESC, r.id DESC
       LIMIT ${PAGE_SIZE + 1} OFFSET ${(page - 1) * PAGE_SIZE}
     `,
   ]);
@@ -45,9 +54,16 @@ export async function readManualApprovals(
     enabled: settings[0]!.enabled,
     page,
     hasNext: rows.length > PAGE_SIZE,
-    items: rows.slice(0, PAGE_SIZE).map(({ lineItems, ...row }) => ({
+    items: rows.slice(0, PAGE_SIZE).map(({ lineItems, customerId, firstName, lastName, email, ...row }) => ({
       ...row,
       detectedAt: row.detectedAt.toISOString(),
+      ...(includeCustomer ? {
+        customer: projectRecoveryCustomer(customerId ? {
+          firstName: firstName ?? null,
+          lastName: lastName ?? null,
+          email: email ?? null,
+        } : null),
+      } : {}),
       titles: Array.isArray(lineItems)
         ? lineItems
             .flatMap((item: unknown) => {

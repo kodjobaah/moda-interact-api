@@ -1,7 +1,8 @@
 import { approveManualRecovery, readManualApprovals, setManualApprovalMode } from "./manual-approval.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
-import { merchantVisibleWooRecovery } from "./merchant-visibility.js";
+import { merchantRecoveryWithSentMessage } from "./merchant-visibility.js";
+import { projectRecoveryCustomer } from "./customer-display.js";
 import {
   cancellationHistorySelect,
   projectCancellationReason,
@@ -41,12 +42,6 @@ type RecoveryRow = Prisma.CheckoutRecoveryGetPayload<{
   select: typeof recoverySelect;
 }>;
 
-function boundedText(value: string | null, maxLength: number): string | null {
-  if (value === null) return null;
-  const trimmed = value.trim();
-  return trimmed ? trimmed.slice(0, maxLength) : null;
-}
-
 function project(
   row: RecoveryRow & {
     outreachAttempts?: { id: string }[];
@@ -61,14 +56,6 @@ function project(
   )
     throw new RecoveryListIntegrityError();
 
-  const name = row.customer
-    ? [
-        boundedText(row.customer.firstName, 80),
-        boundedText(row.customer.lastName, 80),
-      ]
-        .filter(Boolean)
-        .join(" ")
-    : "";
   const amount = row.totalPrice?.toString() ?? null;
   if (amount !== null && !/^-?\d{1,40}(?:\.\d{1,30})?$/.test(amount)) {
     throw new RecoveryListIntegrityError();
@@ -87,12 +74,7 @@ function project(
       row.currency && /^[A-Z]{3}$/.test(row.currency.trim())
         ? row.currency.trim()
         : null,
-    customer: row.customer
-      ? {
-          displayName: name ? name.slice(0, 160) : null,
-          email: boundedText(row.customer.email, 320),
-        }
-      : null,
+    customer: projectRecoveryCustomer(row.customer),
   };
 }
 
@@ -101,7 +83,7 @@ function listWhere(
   query: RecoveryListQuery,
 ): Prisma.CheckoutRecoveryWhereInput {
   const where: Prisma.CheckoutRecoveryWhereInput = {
-    ...merchantVisibleWooRecovery,
+    ...merchantRecoveryWithSentMessage(shopId),
     shopId,
     detectedAt: { gte: query.start, lt: query.end },
   };
@@ -138,8 +120,8 @@ export class MerchantRecoveryListService {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  async manualApprovals(shopId: string, page: number) {
-    return this.database.$transaction((tx) => readManualApprovals(tx, shopId, page));
+  async manualApprovals(shopId: string, page: number, includeCustomer = false) {
+    return this.database.$transaction((tx) => readManualApprovals(tx, shopId, page, includeCustomer));
   }
 
   async updateManualApprovalMode(shopId: string, enabled: boolean) {

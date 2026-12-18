@@ -35,6 +35,8 @@ const recovery = (
 ) => ({
   id,
   shopId: owner,
+  status: "MESSAGE_SENT",
+  messageSentAt: new Date("2026-10-10T16:00:00Z") as Date | null,
   customerId: customerShopId ? "customer_a" : null,
   customer: customerShopId
     ? { shopId: customerShopId, firstName: "Ada", lastName: "Lovelace" }
@@ -106,6 +108,22 @@ function fixture(
     },
   };
 }
+
+test("Usage links only resolve to recoveries with a confirmed send", async () => {
+  const { tx } = fixture({
+    recoveries: [
+      recovery("sent"),
+      { ...recovery("held"), status: "DETECTED", messageSentAt: null },
+      { ...recovery("expired"), status: "EXPIRED", messageSentAt: null },
+    ],
+  });
+  const mapped = await readUsageRecoverySources(tx as never, shopId, [
+    debit("sent_debit", "sent"),
+    debit("held_debit", "held"),
+    debit("expired_debit", "expired"),
+  ]);
+  assert.deepEqual([...mapped.keys()], ["sent_debit"]);
+});
 
 test("Free reservation ID resolves to real same-Shop recovery and customer without sourceId guessing", async () => {
   const { tx, calls } = fixture({

@@ -241,6 +241,8 @@ test("paid current respects 30-day Moda period, stable event page offset and saf
       {
         id: "recovery_a",
         shopId: "shop_a",
+        status: "MESSAGE_SENT",
+        messageSentAt: now,
         customer: {
           shopId: "shop_a",
           firstName: "Jane",

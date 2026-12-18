@@ -132,20 +132,20 @@ test("authenticates Woo shop within the snapshot; count and page are scoped and 
   );
   const where = selection(calls, "count").where as Record<string, unknown>;
   assert.equal(where.shopId, principal.shopId);
+  assert.deepEqual(where.NOT, { status: "DETECTED" });
   assert.deepEqual(where.OR, [
-    { status: { not: "CANCELLED" } },
     { messageSentAt: { not: null } },
-    { outreachAttempts: { some: { sentAt: { not: null } } } },
     {
       conversation: {
         is: {
+          OR: [{ shopId: principal.shopId }, { shopId: null }],
           messages: {
             some: {
               direction: "OUTBOUND",
-              OR: [
-                { providerMessageId: { not: null } },
-                { sentAt: { not: null } },
-              ],
+              status: { in: ["SENT", "DELIVERED", "READ"] },
+              providerMessageId: { not: null },
+              sentAt: { not: null },
+              failedAt: null,
             },
           },
         },

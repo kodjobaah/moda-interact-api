@@ -132,7 +132,11 @@ async function handleManualApproval(
         [...url.searchParams.keys()].some((key) => key !== "page")) {
       throw new InvalidRecoveryListQuery();
     }
-    const result = await service.manualApprovals(shopId, Number(page));
+    const result = await service.manualApprovals(
+      shopId,
+      Number(page),
+      request.headers["x-moda-recovery-approval-customer"] === "1",
+    );
     sendJson(response, result ? 200 : 409, result ?? { error: "shop_unavailable" });
     return;
   }
