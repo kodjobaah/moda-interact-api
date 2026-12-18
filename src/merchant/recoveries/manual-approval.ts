@@ -18,7 +18,9 @@ export async function readManualApprovals(
   shopId: string,
   page: number,
   includeCustomer = false,
+  includePhone = false,
 ) {
+  const showPhone = includeCustomer && includePhone;
   const [settings, rows] = await Promise.all([
     db.$queryRaw<{ enabled: boolean }[]>`
       SELECT "manualRecoveryApproval" AS enabled FROM "commerce"."Shop"
@@ -35,10 +37,12 @@ export async function readManualApprovals(
         firstName?: string | null;
         lastName?: string | null;
         email?: string | null;
+        phone?: string | null;
       }[]
     >`
       SELECT r.id, r."detectedAt", r."totalPrice"::text AS amount, r.currency, r."lineItems"
         ${includeCustomer ? Prisma.sql`, c.id AS "customerId", c."firstName", c."lastName", c.email` : Prisma.empty}
+        ${showPhone ? Prisma.sql`, c.phone` : Prisma.empty}
       FROM "commerce"."CheckoutRecovery" r
       ${includeCustomer ? Prisma.sql`LEFT JOIN "commerce"."Customer" c
         ON c.id = r."customerId" AND c."shopId" = r."shopId"` : Prisma.empty}
@@ -54,15 +58,18 @@ export async function readManualApprovals(
     enabled: settings[0]!.enabled,
     page,
     hasNext: rows.length > PAGE_SIZE,
-    items: rows.slice(0, PAGE_SIZE).map(({ lineItems, customerId, firstName, lastName, email, ...row }) => ({
+    items: rows.slice(0, PAGE_SIZE).map(({ lineItems, customerId, firstName, lastName, email, phone, ...row }) => ({
       ...row,
       detectedAt: row.detectedAt.toISOString(),
       ...(includeCustomer ? {
-        customer: projectRecoveryCustomer(customerId ? {
-          firstName: firstName ?? null,
-          lastName: lastName ?? null,
-          email: email ?? null,
-        } : null),
+        customer: customerId ? {
+          ...projectRecoveryCustomer({
+            firstName: firstName ?? null,
+            lastName: lastName ?? null,
+            email: email ?? null,
+          }),
+          ...(showPhone ? { phone: phone?.trim().slice(0, 64) || null } : {}),
+        } : null,
       } : {}),
       titles: Array.isArray(lineItems)
         ? lineItems

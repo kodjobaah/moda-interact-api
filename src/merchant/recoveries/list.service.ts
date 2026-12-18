@@ -120,8 +120,15 @@ export class MerchantRecoveryListService {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  async manualApprovals(shopId: string, page: number, includeCustomer = false) {
-    return this.database.$transaction((tx) => readManualApprovals(tx, shopId, page, includeCustomer));
+  async manualApprovals(
+    shopId: string,
+    page: number,
+    includeCustomer = false,
+    includePhone = false,
+  ) {
+    return this.database.$transaction((tx) =>
+      readManualApprovals(tx, shopId, page, includeCustomer, includePhone),
+    );
   }
 
   async updateManualApprovalMode(shopId: string, enabled: boolean) {

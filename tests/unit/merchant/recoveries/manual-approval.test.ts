@@ -48,5 +48,29 @@ test("projects only the requested checkout customer's name and email in the same
   ]);
   assert.equal(Object.hasOwn(result!.items[0]!, "customerId"), false);
   assert.match(queries[1]!.sql, /c\."shopId" = r\."shopId"/);
+  assert.doesNotMatch(queries[1]!.sql, /c\.phone/);
   assert.equal(queries[1]!.values[0], "shop-1");
+});
+
+test("includes the saved customer phone for plugins that request it", async () => {
+  const customer = {
+    customerId: "customer-1",
+    firstName: "Alex",
+    lastName: "Taylor",
+    email: "alex@example.invalid",
+  };
+  const { db, queries } = database([
+    { ...checkout, ...customer, phone: " +44 7700 900123 " },
+    { ...checkout, ...customer, id: "recovery-2", phone: " " },
+  ]);
+
+  const result = await readManualApprovals(db, "shop-1", 1, true, true);
+
+  assert.deepEqual(result?.items.map((item) => item.customer), [
+    { displayName: "Alex Taylor", email: "alex@example.invalid", phone: "+44 7700 900123" },
+    { displayName: "Alex Taylor", email: "alex@example.invalid", phone: null },
+  ]);
+  assert.equal(Object.hasOwn(result!.items[0]!, "phone"), false);
+  assert.match(queries[1]!.sql, /c\.phone/);
+  assert.match(queries[1]!.sql, /c\."shopId" = r\."shopId"/);
 });

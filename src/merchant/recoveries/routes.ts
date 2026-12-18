@@ -136,6 +136,7 @@ async function handleManualApproval(
       shopId,
       Number(page),
       request.headers["x-moda-recovery-approval-customer"] === "1",
+      request.headers["x-moda-recovery-approval-phone"] === "1",
     );
     sendJson(response, result ? 200 : 409, result ?? { error: "shop_unavailable" });
     return;
