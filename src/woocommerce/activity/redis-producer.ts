@@ -1,5 +1,6 @@
 import { Queue } from "bullmq";
 import { Redis } from "ioredis";
+import type { ReadWooInitialDueTimes } from "../../merchant/recoveries/pending-initial-delivery.js";
 import {
   WOO_CHECKOUT_QUEUE,
   WOO_ORDER_QUEUE,
@@ -19,6 +20,7 @@ import {
 export function createWooCheckoutRedisProducer(redisUrl: string | undefined): {
   publisher: WooCheckoutPublisher;
   orderPublisher: WooOrderPublisher;
+  readWooInitialDueTimes: ReadWooInitialDueTimes;
   close(): Promise<void>;
 } {
   let redis: Redis | undefined;
@@ -114,6 +116,19 @@ export function createWooCheckoutRedisProducer(redisUrl: string | undefined): {
   return {
     publisher,
     orderPublisher,
+    async readWooInitialDueTimes(jobIds) {
+      if (jobIds.length === 0) return [];
+      await requireReady();
+      // BullMQ stores the scheduled millisecond plus a 12-bit ordering
+      // sequence. The original job timestamp survives moveToDelayed.
+      const scores = await connection().zmscore(
+        "bull:pending-recovery-candidates:delayed",
+        [...jobIds],
+      );
+      return scores.map((score) =>
+        score === null ? null : Math.floor(Number(score) / 0x1000),
+      );
+    },
     async close() {
       // Stop reconnect attempts before closing queues if Redis is unavailable.
       // Otherwise BullMQ's graceful close can wait indefinitely for readiness.
