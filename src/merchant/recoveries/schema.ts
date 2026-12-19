@@ -1,5 +1,6 @@
 import { hasValidCancellationReason } from "./cancellation-reason.js";
 import type { RecoveryListResponse } from "./contract.js";
+import { isRecoveryDeliveryFilter } from "./query.js";
 
 const STATUSES = new Set([
   "DETECTED",
@@ -40,7 +41,7 @@ function optionalText(value: unknown, maxLength: number): boolean {
   );
 }
 
-function item(value: unknown): boolean {
+function item(value: unknown, pending: boolean): boolean {
   const row = object(value);
   if (
     !row ||
@@ -52,6 +53,7 @@ function item(value: unknown): boolean {
       "totalPrice",
       "currency",
       "customer",
+      ...(pending ? ["pendingRetry"] : []),
       ...(Object.hasOwn(row, "capacityBlocked") ? ["capacityBlocked"] : []),
       ...(Object.hasOwn(row, "cancellationReason")
         ? ["cancellationReason"]
@@ -59,6 +61,18 @@ function item(value: unknown): boolean {
     ])
   )
     return false;
+  if (pending) {
+    const retry = object(row.pendingRetry);
+    if (
+      !retry ||
+      !exact(retry, ["nextAttemptAt", "attemptsMade"]) ||
+      !dateTime(retry.nextAttemptAt) ||
+      typeof retry.attemptsMade !== "number" ||
+      !Number.isSafeInteger(retry.attemptsMade) ||
+      retry.attemptsMade < 1
+    )
+      return false;
+  }
   if (
     (Object.hasOwn(row, "capacityBlocked") &&
       (row.capacityBlocked !== true || row.status !== "DETECTED")) ||
@@ -90,6 +104,8 @@ function item(value: unknown): boolean {
 export function isRecoveryListResponse(
   value: unknown,
 ): value is RecoveryListResponse {
+  const row = object(value);
+  if (!row) return false;
   const fields = [
     "schemaVersion",
     "timeZone",
@@ -104,9 +120,13 @@ export function isRecoveryListResponse(
     "hasPrevious",
     "hasNext",
     "items",
+    ...(Object.hasOwn(row, "delivery") ? ["delivery"] : []),
   ];
-  if (!exact(value, fields)) return false;
-  const row = object(value)!;
+  if (
+    !exact(row, fields) ||
+    (Object.hasOwn(row, "delivery") && !isRecoveryDeliveryFilter(row.delivery))
+  )
+    return false;
   const page = row.page as number;
   const totalPages = row.totalPages as number;
   const total = row.total as number;
@@ -135,6 +155,6 @@ export function isRecoveryListResponse(
     row.hasNext === page < totalPages &&
     Array.isArray(row.items) &&
     row.items.length <= pageSize &&
-    row.items.every(item)
+    row.items.every((value) => item(value, row.delivery === "pending"))
   );
 }

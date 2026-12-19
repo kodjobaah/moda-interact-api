@@ -9,6 +9,13 @@ export type RecoveryStatusFilter =
   | "EXPIRED"
   | "CANCELLED";
 export type RecoveryPageSize = 10 | 20 | 25 | 50;
+export type RecoveryDeliveryFilter = "confirmed" | "failed" | "pending";
+
+export function isRecoveryDeliveryFilter(
+  value: unknown,
+): value is RecoveryDeliveryFilter {
+  return value === "confirmed" || value === "failed" || value === "pending";
+}
 
 export interface RecoveryListQuery {
   from: string;
@@ -17,6 +24,7 @@ export interface RecoveryListQuery {
   start: Date;
   end: Date;
   status: RecoveryStatusFilter;
+  delivery?: RecoveryDeliveryFilter;
   q: string;
   page: number;
   pageSize: RecoveryPageSize;
@@ -41,7 +49,15 @@ const STATUSES = new Set<RecoveryStatusFilter>([
   "EXPIRED",
   "CANCELLED",
 ]);
-const PARAMETERS = new Set(["from", "to", "q", "status", "page", "pageSize"]);
+const PARAMETERS = new Set([
+  "from",
+  "to",
+  "q",
+  "status",
+  "delivery",
+  "page",
+  "pageSize",
+]);
 
 function invalid(): never {
   throw new InvalidRecoveryListQuery();
@@ -116,6 +132,9 @@ export function parseRecoveryListQuery(
 
   const status = params.get("status") ?? "all";
   if (!STATUSES.has(status as RecoveryStatusFilter)) return invalid();
+  const delivery = params.get("delivery");
+  if (delivery !== null && !isRecoveryDeliveryFilter(delivery))
+    return invalid();
   const search = params.get("q") ?? "";
   const q = search.trim();
   const codepoints = Array.from(q);
@@ -145,6 +164,7 @@ export function parseRecoveryListQuery(
     start: dayStart(from, formatter),
     end: dayStart(shiftCalendarDate(to, 1), formatter),
     status: status as RecoveryStatusFilter,
+    ...(delivery === null ? {} : { delivery }),
     q,
     page,
     pageSize: pageSize as RecoveryPageSize,

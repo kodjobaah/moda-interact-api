@@ -52,6 +52,7 @@ function makeService(
     installation?: unknown;
     total?: number;
     rows?: unknown[];
+    pendingRows?: { id: string; nextAttemptAt: Date; attemptsMade: number }[];
   } = {},
 ) {
   const calls: Array<{ operation: string; input: unknown }> = [];
@@ -67,6 +68,7 @@ function makeService(
     ) => {
       calls.push({ operation: "transaction", input });
       return callback({
+        $queryRaw: async () => options.pendingRows ?? [],
         shop: {
           findUnique: async (args: unknown) => {
             calls.push({ operation: "shop", input: args });
@@ -221,6 +223,83 @@ test("zero-count response omits the page query", async () => {
     calls.some(({ operation }) => operation === "page"),
     false,
   );
+});
+
+test("Delivery failed requires a failed provider message and excludes confirmed outreach", async () => {
+  const confirmed = makeService();
+  const failed = makeService();
+  const confirmedPage = await confirmed.service.read(
+    principal,
+    new URLSearchParams("delivery=confirmed&q=Ada"),
+  );
+  const failedPage = await failed.service.read(
+    principal,
+    new URLSearchParams("delivery=failed&q=Ada"),
+  );
+  const confirmedWhere = selection(confirmed.calls, "count").where as {
+    OR: unknown;
+    AND: unknown[];
+  };
+  const failedWhere = selection(failed.calls, "count").where as {
+    OR: Array<{
+      conversation: { is: { messages: { some: Record<string, unknown> } } };
+    }>;
+    AND: unknown[];
+  };
+  assert.equal(confirmedPage.delivery, "confirmed");
+  assert.equal(failedPage.delivery, "failed");
+  assert.ok(
+    isRecoveryListResponse(confirmedPage) && isRecoveryListResponse(failedPage),
+  );
+  assert.equal(failedWhere.OR.length, 2);
+  for (const { conversation } of failedWhere.OR) {
+    const message = conversation.is.messages.some;
+    assert.equal(message.direction, "OUTBOUND");
+    assert.equal(message.status, "FAILED");
+    assert.deepEqual(message.providerMessageId, { not: null });
+    assert.deepEqual(message.failedAt, { not: null });
+    assert.equal(message.deliveredAt, null);
+    assert.equal(message.readAt, null);
+  }
+  assert.deepEqual(failedWhere.AND, [
+    { NOT: { OR: confirmedWhere.OR } },
+    ...confirmedWhere.AND,
+  ]);
+  assert.deepEqual(selection(failed.calls, "page").where, failedWhere);
+  assert.deepEqual(selection(confirmed.calls, "page").where, confirmedWhere);
+});
+
+test("a recorded marketing hold appears only in Pending and includes the retry time and count", async () => {
+  const nextAttemptAt = new Date("2026-10-12T19:30:00.000Z");
+  const pendingRows = [{ id: recovery.id, attemptsMade: 2, nextAttemptAt }];
+  const pending = makeService({ pendingRows });
+  const failed = makeService({ pendingRows, total: 0 });
+  const page = await pending.service.read(
+    principal,
+    new URLSearchParams("delivery=pending"),
+  );
+  const failurePage = await failed.service.read(
+    principal,
+    new URLSearchParams("delivery=failed"),
+  );
+  assert.deepEqual(
+    (selection(pending.calls, "count").where as { id: unknown }).id,
+    {
+      in: [recovery.id],
+    },
+  );
+  assert.deepEqual(
+    (selection(failed.calls, "count").where as { id: unknown }).id,
+    {
+      notIn: [recovery.id],
+    },
+  );
+  assert.equal(isRecoveryListResponse(page), true);
+  assert.deepEqual(page.items[0]?.pendingRetry, {
+    attemptsMade: 2,
+    nextAttemptAt: nextAttemptAt.toISOString(),
+  });
+  assert.deepEqual(failurePage.items, []);
 });
 
 test("first page advertises Next and does not request data beyond page size", async () => {
