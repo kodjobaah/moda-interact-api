@@ -74,8 +74,8 @@ paths:
             default: all
         - name: delivery
           in: query
-          schema: { type: string, enum: [confirmed, failed, pending] }
-          description: Confirmed requires a WhatsApp delivery or read receipt. Pending includes active Meta marketing retries and, for clients that opt in, first sends delayed by a recipient marketing cooldown. Failed requires recorded non-delivery without confirmed outreach or an active marketing hold. Omit for the original list of sent recoveries.
+          schema: { type: string, enum: [confirmed, failed, pending, history] }
+          description: Confirmed requires a WhatsApp delivery or read receipt. Pending includes active Meta marketing retries and, for clients that opt in, first sends delayed by a recipient marketing cooldown. Failed requires recorded non-delivery without confirmed outreach or an active marketing hold. History includes checkouts cancelled or resumed before a first WhatsApp send. Omit for the original list of sent recoveries.
         - name: page
           in: query
           schema:
@@ -166,7 +166,7 @@ components:
             ]
         delivery:
           type: string
-          enum: [confirmed, failed, pending]
+          enum: [confirmed, failed, pending, history]
           description: Echoes the requested delivery filter when supplied.
         page:
           type: integer

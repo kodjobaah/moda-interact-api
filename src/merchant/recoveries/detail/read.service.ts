@@ -1,6 +1,9 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { WooInstallationPrincipal } from "../../../auth/woo-installation/principal.js";
-import { merchantVisibleWooRecovery } from "../merchant-visibility.js";
+import {
+  merchantCheckoutHistory,
+  merchantVisibleWooRecovery,
+} from "../merchant-visibility.js";
 import { resolveRecoveryTimeZone } from "../query.js";
 import {
   RecoveryDetailIntegrityError,
@@ -192,7 +195,7 @@ export class MerchantRecoveryDetailService {
         // Keep the concrete Prisma result type from each caller's selection.
         // Widening to CheckoutRecoverySelect loses nested outreach relations.
         const owned = await load(tx, {
-          ...merchantVisibleWooRecovery,
+          OR: [merchantVisibleWooRecovery, merchantCheckoutHistory],
           id: recoveryId,
           shopId: principal.shopId,
         });

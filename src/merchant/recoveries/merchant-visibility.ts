@@ -105,3 +105,42 @@ export const merchantVisibleWooRecovery: Prisma.CheckoutRecoveryWhereInput = {
     },
   ],
 };
+
+const outboundSendEvidence: Prisma.ConversationMessageWhereInput = {
+  direction: "OUTBOUND",
+  OR: [
+    { providerMessageId: { not: null } },
+    { sentAt: { not: null } },
+    // An admitted dispatch may have reached WhatsApp before its result was persisted.
+    { status: "PENDING", providerDispatchAdmittedAt: { not: null } },
+    {
+      deliveryParts: {
+        some: {
+          OR: [
+            { providerMessageId: { not: null } },
+            { acknowledgedAt: { not: null } },
+            { state: { in: ["ADMITTED", "UNKNOWN"] } },
+          ],
+        },
+      },
+    },
+  ],
+};
+
+// Pre-send resumption is persisted as CANCELLED with a CHECKOUT_RESUMED reason.
+export const merchantCheckoutHistory: Prisma.CheckoutRecoveryWhereInput = {
+  status: "CANCELLED",
+  messageSentAt: null,
+  outreachAttempts: {
+    none: {
+      OR: [
+        { sentAt: { not: null } },
+        { outboundMessage: { is: outboundSendEvidence } },
+      ],
+    },
+  },
+  OR: [
+    { conversation: { is: null } },
+    { conversation: { is: { messages: { none: outboundSendEvidence } } } },
+  ],
+};

@@ -168,7 +168,7 @@ test("summary reads existing recovery only through same-shop predicate and repea
   assert.equal(result?.basket.items[0]?.imageUrl, null);
   assert.deepEqual(calls[0], { isolationLevel: "RepeatableRead" });
   assert.deepEqual((calls[1] as { where: unknown }).where, {
-    ...merchantVisibleWooRecovery,
+    OR: [merchantVisibleWooRecovery, merchantCheckoutHistory],
     id: "rec_1",
     shopId: "shop_1",
   });
@@ -293,7 +293,7 @@ test("delivery uses the same owner scope and repeatable read; missing/foreign ne
   assert.equal(result?.initial.additionalAttemptsRemaining, null);
   assert.deepEqual(calls[0], { isolationLevel: "RepeatableRead" });
   assert.deepEqual((calls[1] as { where: unknown }).where, {
-    ...merchantVisibleWooRecovery,
+    OR: [merchantVisibleWooRecovery, merchantCheckoutHistory],
     id: "rec_1",
     shopId: "shop_1",
   });
@@ -314,4 +314,7 @@ test("delivery uses the same owner scope and repeatable read; missing/foreign ne
     RecoveryDetailIntegrityError,
   );
 });
-import { merchantVisibleWooRecovery } from "../../../../../src/merchant/recoveries/merchant-visibility.js";
+import {
+  merchantCheckoutHistory,
+  merchantVisibleWooRecovery,
+} from "../../../../../src/merchant/recoveries/merchant-visibility.js";

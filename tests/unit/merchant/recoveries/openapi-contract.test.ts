@@ -97,11 +97,11 @@ test("API-009 schema fixes pagination/filter bounds and installation-only shop a
   );
   assert.deepEqual(
     get.parameters.find(({ name }) => name === "delivery")?.schema.enum,
-    ["confirmed", "failed", "pending"],
+    ["confirmed", "failed", "pending", "history"],
   );
   assert.deepEqual(response.properties.delivery, {
     type: "string",
-    enum: ["confirmed", "failed", "pending"],
+    enum: ["confirmed", "failed", "pending", "history"],
     description: "Echoes the requested delivery filter when supplied.",
   });
   const recoveryItem = spec.components.schemas.RecoveryListItem;

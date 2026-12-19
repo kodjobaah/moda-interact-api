@@ -6,6 +6,7 @@ import {
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
 import {
+  merchantCheckoutHistory,
   merchantRecoveryWithDeliveredOutreach,
   merchantRecoveryWithFailedDelivery,
   merchantRecoveryWithSentMessage,
@@ -100,7 +101,7 @@ function listWhere(
     failed: merchantRecoveryWithFailedDelivery,
   };
   const where: Prisma.CheckoutRecoveryWhereInput = {
-    ...(query.delivery === "pending"
+    ...(query.delivery === "pending" || query.delivery === "history"
       ? {}
       : query.delivery
         ? deliveryWhere[query.delivery](shopId)
@@ -114,6 +115,9 @@ function listWhere(
     where.status = query.status;
   }
   const conditions: Prisma.CheckoutRecoveryWhereInput[] = [];
+  if (query.delivery === "history") {
+    conditions.push(merchantCheckoutHistory);
+  }
   if (query.delivery === "failed" || query.delivery === "pending") {
     conditions.push({ NOT: merchantRecoveryWithDeliveredOutreach(shopId) });
   }

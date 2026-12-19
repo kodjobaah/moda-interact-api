@@ -7,7 +7,7 @@ import { MerchantRecoveryListService } from "../../../../src/merchant/recoveries
 const databaseUrl = process.env.WOO_INSTALLATION_TEST_DATABASE_URL;
 
 test(
-  "ARCH-055 zero-count recovery list skips its page query",
+  "ARCH-055 recovery list skips empty pages and distinguishes pre-send history from delivery",
   { skip: !databaseUrl },
   async () => {
     assert.ok(databaseUrl);
@@ -168,6 +168,63 @@ test(
       });
       assert.deepEqual(await visibleIds("confirmed"), []);
       assert.deepEqual(await visibleIds("failed"), [contacted.id]);
+
+      const cancelled = await db.checkoutRecovery.create({
+        data: { ...baseRecovery, checkoutToken: id(), status: "CANCELLED" },
+      });
+      const resumed = await db.checkoutRecovery.create({
+        data: { ...baseRecovery, checkoutToken: id(), status: "CANCELLED" },
+      });
+      await db.checkoutRecoveryStatusHistory.create({
+        data: {
+          checkoutRecoveryId: resumed.id,
+          fromStatus: "DETECTED",
+          toStatus: "CANCELLED",
+          reason: "CHECKOUT_RESUMED",
+          source: "woocommerce.checkout",
+        },
+      });
+      const unsentConversation = await db.conversation.create({
+        data: { checkoutRecoveryId: resumed.id, type: "RECOVERY" },
+      });
+      await db.conversationMessage.create({
+        data: {
+          conversationId: unsentConversation.id,
+          direction: "OUTBOUND",
+          senderType: "AUTOMATION",
+          status: "PENDING",
+          content: "Prepared reminder",
+        },
+      });
+      const history = await service.read(
+        principal,
+        new URLSearchParams("delivery=history"),
+        false,
+        true,
+      );
+      assert.equal(history.total, 2);
+      assert.deepEqual(
+        new Map(
+          history.items.map(({ id, cancellationReason }) => [
+            id,
+            cancellationReason,
+          ]),
+        ),
+        new Map([
+          [cancelled.id, undefined],
+          [resumed.id, "CHECKOUT_RESUMED"],
+        ]),
+      );
+      assert.deepEqual(
+        (
+          await service.read(
+            principal,
+            new URLSearchParams("delivery=history&status=ongoing"),
+          )
+        ).items,
+        [],
+      );
+
       await db.conversationMessage.update({
         where: { id: accepted.id },
         data: { status: "READ", deliveredAt: detectedAt, readAt: detectedAt },
