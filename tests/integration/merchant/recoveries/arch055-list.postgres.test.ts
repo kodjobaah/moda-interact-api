@@ -91,7 +91,89 @@ test(
       ).read(principal, new URLSearchParams("page=3"));
       assert.equal(afterSend.total, 1);
       assert.equal(afterSend.page, 1);
-      assert.deepEqual(afterSend.items.map(({ id }) => id), [contacted.id]);
+      assert.deepEqual(
+        afterSend.items.map(({ id }) => id),
+        [contacted.id],
+      );
+
+      // A return to checkout, including an admin test, says nothing about delivery.
+      await db.checkoutRecovery.update({
+        where: { id: contacted.id },
+        data: { status: "CANCELLED" },
+      });
+      await db.checkoutRecoveryStatusHistory.create({
+        data: {
+          checkoutRecoveryId: contacted.id,
+          fromStatus: "MESSAGE_SENT",
+          toStatus: "CANCELLED",
+          reason: "CHECKOUT_RESUMED",
+          source: "woocommerce.checkout",
+        },
+      });
+      const conversation = await db.conversation.create({
+        data: { checkoutRecoveryId: contacted.id, type: "RECOVERY" },
+      });
+      const accepted = await db.conversationMessage.create({
+        data: {
+          conversationId: conversation.id,
+          direction: "OUTBOUND",
+          senderType: "AUTOMATION",
+          status: "SENT",
+          providerMessageId: id(),
+          sentAt: detectedAt,
+          content: "Recovery reminder",
+        },
+      });
+      await db.recoveryOutreachAttempt.create({
+        data: {
+          checkoutRecoveryId: contacted.id,
+          sequence: 1,
+          trigger: "INITIAL",
+          status: "CANCELLED",
+          configuredOfferMode: "NONE",
+          recipient: "447700900123",
+          outboundMessageId: accepted.id,
+          sentAt: detectedAt,
+        },
+      });
+      await db.conversationMessage.create({
+        data: {
+          conversationId: conversation.id,
+          direction: "OUTBOUND",
+          senderType: "HUMAN",
+          status: "DELIVERED",
+          providerMessageId: id(),
+          sentAt: detectedAt,
+          deliveredAt: detectedAt,
+          content: "A separate merchant reply",
+        },
+      });
+      const service = new MerchantRecoveryListService(
+        db,
+        () => new Date("2026-11-02T12:00:00.000Z"),
+      );
+      const visibleIds = async (delivery: "confirmed" | "failed") =>
+        (
+          await service.read(principal, new URLSearchParams({ delivery }))
+        ).items.map(({ id }) => id);
+      assert.deepEqual(await visibleIds("confirmed"), []);
+      assert.deepEqual(await visibleIds("failed"), []);
+      await db.conversationMessage.update({
+        where: { id: accepted.id },
+        data: {
+          status: "FAILED",
+          failedAt: detectedAt,
+          providerFailureCode: "131049",
+        },
+      });
+      assert.deepEqual(await visibleIds("confirmed"), []);
+      assert.deepEqual(await visibleIds("failed"), [contacted.id]);
+      await db.conversationMessage.update({
+        where: { id: accepted.id },
+        data: { status: "READ", deliveredAt: detectedAt, readAt: detectedAt },
+      });
+      assert.deepEqual(await visibleIds("confirmed"), [contacted.id]);
+      assert.deepEqual(await visibleIds("failed"), []);
     } finally {
       if (shopIds.length)
         await db.shop.deleteMany({ where: { id: { in: shopIds } } });

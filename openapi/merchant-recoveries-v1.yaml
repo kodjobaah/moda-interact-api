@@ -68,6 +68,10 @@ paths:
                 CANCELLED,
               ]
             default: all
+        - name: delivery
+          in: query
+          schema: { type: string, enum: [confirmed, failed, pending] }
+          description: Confirmed requires a WhatsApp delivery or read receipt. Pending requires an active 24-hour Meta marketing retry hold. Failed requires recorded non-delivery without confirmed outreach or an active marketing hold. Omit for the original list of sent recoveries.
         - name: page
           in: query
           schema:
@@ -156,6 +160,10 @@ components:
               EXPIRED,
               CANCELLED,
             ]
+        delivery:
+          type: string
+          enum: [confirmed, failed, pending]
+          description: Echoes the requested delivery filter when supplied.
         page:
           type: integer
           minimum: 1
@@ -204,6 +212,14 @@ components:
           type: boolean
           const: true
           description: Initial outreach was blocked by exhausted recovery credits. Present only for detected recoveries when requested.
+        pendingRetry:
+          type: object
+          description: Present only in the pending view. The timestamp is the earliest retry eligibility time. The worker rechecks eligibility before it sends.
+          additionalProperties: false
+          required: [nextAttemptAt, attemptsMade]
+          properties:
+            nextAttemptAt: { type: string, format: date-time }
+            attemptsMade: { type: integer, minimum: 1 }
         detectedAt:
           type: string
           format: date-time

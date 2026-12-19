@@ -57,6 +57,7 @@ test("API-009 schema fixes pagination/filter bounds and installation-only shop a
       "to",
       "q",
       "status",
+      "delivery",
       "page",
       "pageSize",
     ],
@@ -89,7 +90,19 @@ test("API-009 schema fixes pagination/filter bounds and installation-only shop a
     "hasNext",
     "items",
   ]);
-  assert.deepEqual(Object.keys(response.properties), response.required);
+  assert.deepEqual(
+    Object.keys(response.properties).filter((name) => name !== "delivery"),
+    response.required,
+  );
+  assert.deepEqual(
+    get.parameters.find(({ name }) => name === "delivery")?.schema.enum,
+    ["confirmed", "failed", "pending"],
+  );
+  assert.deepEqual(response.properties.delivery, {
+    type: "string",
+    enum: ["confirmed", "failed", "pending"],
+    description: "Echoes the requested delivery filter when supplied.",
+  });
   const recoveryItem = spec.components.schemas.RecoveryListItem;
   const recoveryCustomer = spec.components.schemas.RecoveryCustomer;
   assert.ok(recoveryItem);

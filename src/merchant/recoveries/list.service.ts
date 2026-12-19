@@ -1,8 +1,17 @@
-import { approveManualRecovery, readManualApprovals, setManualApprovalMode } from "./manual-approval.js";
+import {
+  approveManualRecovery,
+  readManualApprovals,
+  setManualApprovalMode,
+} from "./manual-approval.js";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
-import { merchantRecoveryWithSentMessage } from "./merchant-visibility.js";
+import {
+  merchantRecoveryWithDeliveredOutreach,
+  merchantRecoveryWithFailedDelivery,
+  merchantRecoveryWithSentMessage,
+} from "./merchant-visibility.js";
 import { projectRecoveryCustomer } from "./customer-display.js";
+import { readPendingDeliveryRetries } from "./pending-delivery.js";
 import {
   cancellationHistorySelect,
   projectCancellationReason,
@@ -82,8 +91,15 @@ function listWhere(
   shopId: string,
   query: RecoveryListQuery,
 ): Prisma.CheckoutRecoveryWhereInput {
+  const deliveryWhere = {
+    confirmed: merchantRecoveryWithDeliveredOutreach,
+    failed: merchantRecoveryWithFailedDelivery,
+    pending: merchantRecoveryWithFailedDelivery,
+  };
   const where: Prisma.CheckoutRecoveryWhereInput = {
-    ...merchantRecoveryWithSentMessage(shopId),
+    ...(query.delivery
+      ? deliveryWhere[query.delivery](shopId)
+      : merchantRecoveryWithSentMessage(shopId)),
     shopId,
     detectedAt: { gte: query.start, lt: query.end },
   };
@@ -91,6 +107,10 @@ function listWhere(
     where.status = { in: ["DETECTED", "MESSAGE_SENT", "ENGAGED"] };
   } else if (query.status !== "all") {
     where.status = query.status;
+  }
+  const conditions: Prisma.CheckoutRecoveryWhereInput[] = [];
+  if (query.delivery === "failed" || query.delivery === "pending") {
+    conditions.push({ NOT: merchantRecoveryWithDeliveredOutreach(shopId) });
   }
   if (query.q) {
     // Every customer predicate includes the same authenticated Shop, even for a broken legacy FK.
@@ -108,8 +128,9 @@ function listWhere(
           },
         },
       }));
-    where.AND = terms;
+    conditions.push(...terms);
   }
+  if (conditions.length) where.AND = conditions;
   return where;
 }
 
@@ -132,11 +153,15 @@ export class MerchantRecoveryListService {
   }
 
   async updateManualApprovalMode(shopId: string, enabled: boolean) {
-    return this.database.$transaction((tx) => setManualApprovalMode(tx, shopId, enabled));
+    return this.database.$transaction((tx) =>
+      setManualApprovalMode(tx, shopId, enabled),
+    );
   }
 
   async approveRecovery(shopId: string, recoveryIds: readonly string[]) {
-    return this.database.$transaction((tx) => approveManualRecovery(tx, shopId, recoveryIds));
+    return this.database.$transaction((tx) =>
+      approveManualRecovery(tx, shopId, recoveryIds),
+    );
   }
 
   async read(
@@ -189,12 +214,21 @@ export class MerchantRecoveryListService {
           throw new RecoveryListIntegrityError();
         }
 
+        const now = this.now();
         const query = parseRecoveryListQuery(
           params,
           resolveRecoveryTimeZone(shop.defaultTimeZone),
-          this.now(),
+          now,
         );
         const where = listWhere(principal.shopId, query);
+        const pending =
+          query.delivery === "pending" || query.delivery === "failed"
+            ? await readPendingDeliveryRetries(tx, principal.shopId, query, now)
+            : undefined;
+        const pendingIds = pending ? [...pending.keys()] : [];
+        if (query.delivery === "pending") where.id = { in: pendingIds };
+        if (query.delivery === "failed" && pendingIds.length > 0)
+          where.id = { notIn: pendingIds };
         const total = await tx.checkoutRecovery.count({ where });
         if (!Number.isSafeInteger(total) || total < 0)
           throw new RecoveryListIntegrityError();
@@ -224,15 +258,24 @@ export class MerchantRecoveryListService {
           to: query.to,
           q: query.q,
           status: query.status,
+          ...(query.delivery ? { delivery: query.delivery } : {}),
           page,
           pageSize: query.pageSize,
           total,
           totalPages,
           hasPrevious: page > 1,
           hasNext: page < totalPages,
-          items: records.map((record) =>
-            project(record, principal.shopId, includeCancellationReason),
-          ),
+          items: records.map((record) => {
+            const item = project(
+              record,
+              principal.shopId,
+              includeCancellationReason,
+            );
+            if (query.delivery !== "pending") return item;
+            const pendingRetry = pending?.get(record.id);
+            if (!pendingRetry) throw new RecoveryListIntegrityError();
+            return { ...item, pendingRetry };
+          }),
         } satisfies RecoveryListResponse;
       },
       { isolationLevel: "RepeatableRead" },
