@@ -369,10 +369,19 @@ function isMessage(value: unknown): value is RecoveryDetailMessage {
   );
 }
 
-function isRelated(value: unknown): value is RecoveryRelatedItem {
+function isRelated(value: unknown, cycle: boolean): value is RecoveryRelatedItem {
   return (
     isObject(value) &&
-    hasKeys(value, ["id", "status", "detectedAt", "value"]) &&
+    hasKeys(value, [
+      "id", "status", "detectedAt", "value",
+      ...(cycle ? ["cycle", "basket"] : []),
+      ...(cycle && Object.hasOwn(value, "cancellationReason") ? ["cancellationReason"] : []),
+    ]) &&
+    (!cycle || (
+      typeof value.cycle === "number" && Number.isInteger(value.cycle) && value.cycle > 0 &&
+      value.cycle <= 2147483647 &&
+      isBasket(value.basket) && hasValidCancellationReason(value)
+    )) &&
     ID.test(String(value.id)) &&
     isEnum(CheckoutRecoveryStatus, value.status) &&
     isValue(value.value) &&
@@ -387,6 +396,7 @@ export function isMessagePage(
 }
 export function isRelatedPage(
   value: unknown,
+  cycles = false,
 ): value is RecoveryDetailPage<RecoveryRelatedItem> {
-  return isPage(value, 5, isRelated);
+  return isPage(value, 5, (item) => isRelated(item, cycles));
 }

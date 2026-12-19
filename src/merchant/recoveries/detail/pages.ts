@@ -13,7 +13,12 @@ import {
   type RecoveryRelatedItem,
 } from "./contracts.js";
 import { encodeDetailCursor, type DetailNavigation } from "./cursor.js";
-import { merchantVisibleWooRecovery } from "../merchant-visibility.js";
+import { recoveryBasket } from "./basket.js";
+import { cancellationHistorySelect, projectCancellationReason } from "../cancellation-reason.js";
+import {
+  merchantCheckoutHistory,
+  merchantVisibleWooRecovery,
+} from "../merchant-visibility.js";
 import {
   projectConversationDeliveryParts,
   projectConversationImage,
@@ -275,13 +280,20 @@ export async function readRelatedPage(
   recoveryId: string,
   customerId: string,
   nav: DetailNavigation,
+  checkout?: { key: string; cycle: number },
 ): Promise<RecoveryDetailPage<RecoveryRelatedItem>> {
   const newer = nav.direction === "previous";
+  const section = checkout ? "cycles" : "related";
   const base: Prisma.CheckoutRecoveryWhereInput = {
-    AND: [merchantVisibleWooRecovery],
     shopId,
-    customerId,
     id: { not: recoveryId },
+    ...(checkout
+      ? {
+          OR: [merchantVisibleWooRecovery, merchantCheckoutHistory],
+          checkoutToken: checkout.key,
+          generation: { lt: checkout.cycle },
+        }
+      : { AND: [merchantVisibleWooRecovery], customerId }),
   };
   const where: Prisma.CheckoutRecoveryWhereInput = {
     ...base,
@@ -298,9 +310,15 @@ export async function readRelatedPage(
       { id: newer ? "asc" : "desc" },
     ],
     take: 6,
-    select: relatedSelect,
+    select: checkout
+      ? { ...relatedSelect, generation: true, lineItems: true, statusHistory: cancellationHistorySelect }
+      : relatedSelect,
   });
-  const rows: RelatedRow[] = fetched.slice(0, 5);
+  const rows: (RelatedRow & {
+    generation?: number;
+    lineItems?: Prisma.JsonValue;
+    statusHistory?: { reason: string | null }[];
+  })[] = fetched.slice(0, 5);
   if (newer) rows.reverse();
   if (!rows.length)
     return {
@@ -325,20 +343,30 @@ export async function readRelatedPage(
   const hasNext = newer ? Boolean(opposite) : hasFetchedDirection;
   return {
     schemaVersion: 1,
-    items: rows.map((row) => ({
-      id: row.id,
-      status: row.status,
-      value: recoveryValue(row.totalPrice, row.currency),
-      detectedAt: row.detectedAt.toISOString(),
-    })),
+    items: rows.map((row) => {
+      const value = recoveryValue(row.totalPrice, row.currency);
+      return {
+        id: row.id,
+        status: row.status,
+        value,
+        detectedAt: row.detectedAt.toISOString(),
+        ...(checkout
+          ? {
+              cycle: row.generation,
+              basket: recoveryBasket(row.lineItems, value, row.currency),
+              ...projectCancellationReason(row),
+            }
+          : {}),
+      };
+    }),
     previousCursor: hasPrevious
-      ? encodeDetailCursor(shopId, recoveryId, "related", "previous", {
+      ? encodeDetailCursor(shopId, recoveryId, section, "previous", {
           at: first.detectedAt,
           id: first.id,
         })
       : null,
     nextCursor: hasNext
-      ? encodeDetailCursor(shopId, recoveryId, "related", "next", {
+      ? encodeDetailCursor(shopId, recoveryId, section, "next", {
           at: last.detectedAt,
           id: last.id,
         })
