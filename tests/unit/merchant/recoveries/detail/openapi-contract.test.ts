@@ -43,6 +43,7 @@ test("API-013 OpenAPI exposes only bounded installation-authenticated Recovery D
     "/v1/merchant/recoveries/{recoveryId}",
     "/v1/merchant/recoveries/{recoveryId}/messages",
     "/v1/merchant/recoveries/{recoveryId}/related",
+    "/v1/merchant/recoveries/{recoveryId}/cycles",
   ];
   assert.deepEqual(Object.keys(spec.paths), endpoints);
   for (const path of endpoints) {

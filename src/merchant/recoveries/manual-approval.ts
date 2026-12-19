@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { projectRecoveryCustomer } from "./customer-display.js";
+import { latestCheckoutCycle } from "./checkout-cycle-list.js";
 
 type Database = Pick<PrismaClient, "$queryRaw">;
 const PAGE_SIZE = 25;
@@ -19,6 +20,7 @@ export async function readManualApprovals(
   page: number,
   includeCustomer = false,
   includePhone = false,
+  groupCycles = false,
 ) {
   const showPhone = includeCustomer && includePhone;
   const [settings, rows] = await Promise.all([
@@ -32,6 +34,7 @@ export async function readManualApprovals(
         detectedAt: Date;
         amount: string | null;
         currency: string | null;
+        cycle?: number;
         lineItems: unknown;
         customerId?: string | null;
         firstName?: string | null;
@@ -41,12 +44,14 @@ export async function readManualApprovals(
       }[]
     >`
       SELECT r.id, r."detectedAt", r."totalPrice"::text AS amount, r.currency, r."lineItems"
+        ${groupCycles ? Prisma.sql`, r.generation AS cycle` : Prisma.empty}
         ${includeCustomer ? Prisma.sql`, c.id AS "customerId", c."firstName", c."lastName", c.email` : Prisma.empty}
         ${showPhone ? Prisma.sql`, c.phone` : Prisma.empty}
       FROM "commerce"."CheckoutRecovery" r
       ${includeCustomer ? Prisma.sql`LEFT JOIN "commerce"."Customer" c
         ON c.id = r."customerId" AND c."shopId" = r."shopId"` : Prisma.empty}
       WHERE r."shopId" = ${shopId} AND r.status = 'DETECTED'
+        ${groupCycles ? Prisma.sql`AND ${latestCheckoutCycle}` : Prisma.empty}
         AND ((r."manualApprovalRequestedAt" IS NOT NULL AND r."manualApprovalGrantedAt" IS NULL)
           OR (${capacityRetryEligible}))
       ORDER BY r."detectedAt" DESC, r.id DESC

@@ -398,20 +398,24 @@ export class MerchantRecoveryDetailService {
     principal: WooInstallationPrincipal,
     recoveryId: string,
     params: URLSearchParams,
+    earlierCycles = false,
   ): Promise<RecoveryDetailPage<RecoveryRelatedItem> | null> {
     const navigation = parseDetailNavigation(
       principal.shopId,
       recoveryId,
-      "related",
+      earlierCycles ? "cycles" : "related",
       params,
     );
     return this.withOwned(
       principal,
       recoveryId,
       (tx, where) =>
-        tx.checkoutRecovery.findFirst({ where, select: pageOwnershipSelect }),
+        tx.checkoutRecovery.findFirst({
+          where,
+          select: { ...pageOwnershipSelect, checkoutToken: true, generation: true },
+        }),
       async ({ tx, owned }) => {
-        if (!owned.customerId) {
+        if (!earlierCycles && !owned.customerId) {
           const empty: RecoveryDetailPage<RecoveryRelatedItem> = {
             schemaVersion: 1,
             items: [],
@@ -424,8 +428,11 @@ export class MerchantRecoveryDetailService {
           tx,
           principal.shopId,
           recoveryId,
-          owned.customerId,
+          owned.customerId ?? "",
           navigation,
+          earlierCycles
+            ? { key: owned.checkoutToken, cycle: owned.generation }
+            : undefined,
         );
       },
     );

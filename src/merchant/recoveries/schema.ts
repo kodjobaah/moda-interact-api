@@ -55,6 +55,7 @@ function item(value: unknown, pending: boolean): boolean {
       "customer",
       ...(pending ? ["pendingRetry"] : []),
       ...(Object.hasOwn(row, "capacityBlocked") ? ["capacityBlocked"] : []),
+      ...(Object.hasOwn(row, "cycle") ? ["cycle"] : []),
       ...(Object.hasOwn(row, "cancellationReason")
         ? ["cancellationReason"]
         : []),
@@ -85,6 +86,8 @@ function item(value: unknown, pending: boolean): boolean {
     (Object.hasOwn(row, "capacityBlocked") &&
       (row.capacityBlocked !== true || row.status !== "DETECTED")) ||
     !hasValidCancellationReason(row) ||
+    (Object.hasOwn(row, "cycle") &&
+      (typeof row.cycle !== "number" || !Number.isInteger(row.cycle) || row.cycle < 1 || row.cycle > 2147483647)) ||
     typeof row.id !== "string" ||
     !/^[A-Za-z0-9_-]{1,191}$/.test(row.id) ||
     !STATUSES.has(String(row.status)) ||

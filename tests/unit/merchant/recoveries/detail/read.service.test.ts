@@ -73,6 +73,7 @@ function database(
     shop?: Record<string, unknown> | null;
     installation?: Record<string, unknown> | null;
     recovery?: Record<string, unknown> | null;
+    earlierRows?: unknown[];
   } = {},
 ) {
   const calls: unknown[] = [];
@@ -118,6 +119,10 @@ function database(
       },
     },
     checkoutRecovery: {
+      findMany: async (arg: unknown) => {
+        calls.push(arg);
+        return override.earlierRows ?? [];
+      },
       findFirst: async (arg: unknown) => {
         calls.push(arg);
         if ((arg as { where?: { generation?: unknown } }).where?.generation)
@@ -318,3 +323,27 @@ import {
   merchantCheckoutHistory,
   merchantVisibleWooRecovery,
 } from "../../../../../src/merchant/recoveries/merchant-visibility.js";
+
+test("earlier cycle history is scoped to the exact shop and checkout and keeps its own basket", async () => {
+  const { service, calls } = database({
+    recovery: { ...recovery, generation: 2 },
+    earlierRows: [{
+      ...recovery,
+      id: "rec_previous",
+      status: "CANCELLED",
+      statusHistory: [{ reason: "CHECKOUT_RESUMED" }],
+    }],
+  });
+  const result = await service.related(principal, "rec_1", new URLSearchParams(), true);
+  assert.deepEqual((calls[2] as { where: unknown }).where, {
+    shopId: principal.shopId,
+    id: { not: "rec_1" },
+    OR: [merchantVisibleWooRecovery, merchantCheckoutHistory],
+    checkoutToken: recovery.checkoutToken,
+    generation: { lt: 2 },
+  });
+  assert.equal(result?.items[0]?.cycle, 1);
+  assert.equal(result?.items[0]?.basket?.items[0]?.title, "Shirt");
+  assert.equal(result?.items[0]?.cancellationReason, "CHECKOUT_RESUMED");
+  assert.equal(Object.hasOwn(result?.items[0] ?? {}, "checkoutToken"), false);
+});
