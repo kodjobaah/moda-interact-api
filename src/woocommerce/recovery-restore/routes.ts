@@ -58,7 +58,12 @@ export function createWooRecoveryRestoreRoute(options: {
         }
         const payload = await readWooRestoreResolveRequest(request);
         submittedToken = payload.token;
-        const result = await options.service.resolve(principal, payload);
+        // A replay-capable client checks Woo's orders before rebuilding the basket.
+        const result = await options.service.resolve(
+          principal,
+          payload,
+          request.headers["x-moda-allow-resumed-restore"] === "1",
+        );
         if (!result) {
           options.logger.info("woocommerce.recovery_restore.resolve.denied", {
             shopId: principal.shopId,
@@ -72,8 +77,18 @@ export function createWooRecoveryRestoreRoute(options: {
           shopId: principal.shopId,
           recoveryId: payload.recoveryId,
           outcome: "eligible",
+          checkoutAlreadyResumed: result.checkoutAlreadyResumed === true,
         });
-        sendNoStoreJson(response, 200, result);
+        const { initialMessageSent, checkoutAlreadyResumed, ...restore } =
+          result;
+        response.setHeader(
+          "x-moda-recovery-message-sent",
+          initialMessageSent ? "1" : "0",
+        );
+        if (checkoutAlreadyResumed === true) {
+          response.setHeader("x-moda-recovery-already-resumed", "1");
+        }
+        sendNoStoreJson(response, 200, restore);
       } catch (error) {
         if (error instanceof WooUnauthenticatedError) {
           sendNoStoreJson(response, 401, { error: "unauthorized" });
