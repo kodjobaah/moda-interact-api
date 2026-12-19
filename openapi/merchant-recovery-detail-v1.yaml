@@ -172,6 +172,14 @@ components:
                 firstName: { type: [string, "null"] }
                 lastName: { type: [string, "null"] }
                 email: { type: [string, "null"] }
+                phone:
+                  type: [string, "null"]
+                  pattern: '^\+[1-9][0-9]{6,14}$'
+                  description: Present when requested. Uses the original outreach recipient or the customer's single active international number.
+        nativeCheckoutKey:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:~-]{0,127}$'
+          description: Available to the authenticated WooCommerce installation on request for a recovery with a customer. The WordPress proxy consumes this reference server-side and removes it before responding to the merchant browser.
         milestones:
           type: object
           additionalProperties: false
@@ -332,6 +340,14 @@ paths:
           in: header
           schema: { type: string, const: "1" }
           description: Include the known reason for a cancelled recovery.
+        - name: X-Moda-Recovery-Customer-Phone
+          in: header
+          schema: { type: string, const: "1" }
+          description: Include the captured customer phone number in the merchant summary.
+        - name: X-Moda-Recovery-Native-Email
+          in: header
+          schema: { type: string, const: "1" }
+          description: Include the checkout reference used for a local WooCommerce billing email lookup.
       responses:
         "200":
           description: Recovery summary
