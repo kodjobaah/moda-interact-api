@@ -65,11 +65,19 @@ function item(value: unknown, pending: boolean): boolean {
     const retry = object(row.pendingRetry);
     if (
       !retry ||
-      !exact(retry, ["nextAttemptAt", "attemptsMade"]) ||
+      !exact(retry, [
+        "nextAttemptAt",
+        "attemptsMade",
+        ...(Object.hasOwn(retry, "reason") ? ["reason"] : []),
+      ]) ||
       !dateTime(retry.nextAttemptAt) ||
       typeof retry.attemptsMade !== "number" ||
       !Number.isSafeInteger(retry.attemptsMade) ||
-      retry.attemptsMade < 1
+      (Object.hasOwn(retry, "reason")
+        ? retry.reason !== "RECIPIENT_COOLDOWN" ||
+          retry.attemptsMade !== 0 ||
+          row.status !== "DETECTED"
+        : retry.attemptsMade < 1)
     )
       return false;
   }

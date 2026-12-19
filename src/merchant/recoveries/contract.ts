@@ -9,6 +9,7 @@ import type {
 export interface PendingDeliveryRetry {
   nextAttemptAt: string;
   attemptsMade: number;
+  reason?: "RECIPIENT_COOLDOWN";
 }
 
 export interface RecoveryListItem {

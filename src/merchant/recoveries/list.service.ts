@@ -13,6 +13,10 @@ import {
 import { projectRecoveryCustomer } from "./customer-display.js";
 import { readPendingDeliveryRetries } from "./pending-delivery.js";
 import {
+  readPendingInitialDeliveries,
+  type ReadWooInitialDueTimes,
+} from "./pending-initial-delivery.js";
+import {
   cancellationHistorySelect,
   projectCancellationReason,
 } from "./cancellation-reason.js";
@@ -94,12 +98,13 @@ function listWhere(
   const deliveryWhere = {
     confirmed: merchantRecoveryWithDeliveredOutreach,
     failed: merchantRecoveryWithFailedDelivery,
-    pending: merchantRecoveryWithFailedDelivery,
   };
   const where: Prisma.CheckoutRecoveryWhereInput = {
-    ...(query.delivery
-      ? deliveryWhere[query.delivery](shopId)
-      : merchantRecoveryWithSentMessage(shopId)),
+    ...(query.delivery === "pending"
+      ? {}
+      : query.delivery
+        ? deliveryWhere[query.delivery](shopId)
+        : merchantRecoveryWithSentMessage(shopId)),
     shopId,
     detectedAt: { gte: query.start, lt: query.end },
   };
@@ -139,6 +144,7 @@ export class MerchantRecoveryListService {
   constructor(
     private readonly database: Pick<PrismaClient, "$transaction">,
     private readonly now: () => Date = () => new Date(),
+    private readonly readWooInitialDueTimes?: ReadWooInitialDueTimes,
   ) {}
 
   async manualApprovals(
@@ -169,6 +175,7 @@ export class MerchantRecoveryListService {
     params: URLSearchParams,
     includeCapacity = false,
     includeCancellationReason = false,
+    includeInitialDeliveries = false,
   ): Promise<RecoveryListResponse> {
     return this.database.$transaction(
       async (tx: Prisma.TransactionClient) => {
@@ -225,6 +232,23 @@ export class MerchantRecoveryListService {
           query.delivery === "pending" || query.delivery === "failed"
             ? await readPendingDeliveryRetries(tx, principal.shopId, query, now)
             : undefined;
+        if (
+          query.delivery === "pending" &&
+          pending &&
+          includeInitialDeliveries &&
+          this.readWooInitialDueTimes
+        ) {
+          const initial = await readPendingInitialDeliveries(
+            tx,
+            principal.shopId,
+            query,
+            now,
+            this.readWooInitialDueTimes,
+          );
+          for (const [id, row] of initial) {
+            if (!pending.has(id)) pending.set(id, row);
+          }
+        }
         const pendingIds = pending ? [...pending.keys()] : [];
         if (query.delivery === "pending") where.id = { in: pendingIds };
         if (query.delivery === "failed" && pendingIds.length > 0)

@@ -31,6 +31,7 @@ async function main(): Promise<void> {
       process.env.REDIS_URL,
       logger,
     );
+    const activityQueues = createWooCheckoutRedisProducer(process.env.REDIS_URL);
     const merchant = createMerchantRoutes({
       prisma: database.prisma,
       authenticator,
@@ -38,6 +39,7 @@ async function main(): Promise<void> {
       environment: config.environment,
       platformConfiguration,
       supportTranslationDispatch: supportTranslations,
+      readWooInitialDueTimes: activityQueues.readWooInitialDueTimes,
     });
     const billing = createBillingRoutes({
       prisma: database.prisma,
@@ -46,9 +48,6 @@ async function main(): Promise<void> {
       wooBilling: config.wooBilling,
       platformConfiguration,
     });
-    const activityQueues = createWooCheckoutRedisProducer(
-      process.env.REDIS_URL,
-    );
     const woo = createWooRoutes({
       prisma: database.prisma,
       config,

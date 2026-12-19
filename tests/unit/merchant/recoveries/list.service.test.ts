@@ -4,6 +4,7 @@ import type { WooInstallationPrincipal } from "../../../../src/auth/woo-installa
 import { MerchantRecoveryListService } from "../../../../src/merchant/recoveries/list.service.js";
 import { RecoveryListIntegrityError } from "../../../../src/merchant/recoveries/contract.js";
 import { isRecoveryListResponse } from "../../../../src/merchant/recoveries/schema.js";
+import { wooInitialDeliveryJobId } from "../../../../src/merchant/recoveries/pending-initial-delivery.js";
 
 const principal: WooInstallationPrincipal = {
   installationId: "woo-install",
@@ -53,6 +54,10 @@ function makeService(
     total?: number;
     rows?: unknown[];
     pendingRows?: { id: string; nextAttemptAt: Date; attemptsMade: number }[];
+    initialRows?: { recoveryId: string; attemptId: string; holdUntil: Date }[];
+    readInitialDueTimes?: (
+      jobIds: readonly string[],
+    ) => Promise<(number | null)[]>;
   } = {},
 ) {
   const calls: Array<{ operation: string; input: unknown }> = [];
@@ -68,7 +73,10 @@ function makeService(
     ) => {
       calls.push({ operation: "transaction", input });
       return callback({
-        $queryRaw: async () => options.pendingRows ?? [],
+        $queryRaw: async (query: { text: string }) =>
+          query.text.includes('AS "holdUntil"')
+            ? (options.initialRows ?? [])
+            : (options.pendingRows ?? []),
         shop: {
           findUnique: async (args: unknown) => {
             calls.push({ operation: "shop", input: args });
@@ -98,6 +106,7 @@ function makeService(
     service: new MerchantRecoveryListService(
       db as never,
       () => new Date("2026-10-11T19:30:00.000Z"),
+      options.readInitialDueTimes,
     ),
     calls,
   };
@@ -300,6 +309,45 @@ test("a recorded marketing hold appears only in Pending and includes the retry t
     nextAttemptAt: nextAttemptAt.toISOString(),
   });
   assert.deepEqual(failurePage.items, []);
+});
+
+test("only an opted-in pending list returns a first send delayed by recipient cooldown", async () => {
+  const holdUntil = new Date("2026-10-11T21:00:00.000Z");
+  const initialRows = [
+    { recoveryId: recovery.id, attemptId: "initial_123", holdUntil },
+  ];
+  const rows = [{ ...recovery, status: "DETECTED" }];
+  let reads = 0;
+  const makePendingService = (total: number) =>
+    makeService({
+      initialRows,
+      rows,
+      total,
+      async readInitialDueTimes(ids) {
+        reads++;
+        assert.deepEqual(ids, [
+          wooInitialDeliveryJobId(recovery.id, "initial_123"),
+        ]);
+        return [holdUntil.getTime()];
+      },
+    });
+  const query = new URLSearchParams("delivery=pending");
+  const legacyPage = await makePendingService(0).service.read(principal, query);
+  assert.deepEqual(legacyPage.items, []);
+  assert.equal(reads, 0);
+  const pending = makePendingService(1);
+  const page = await pending.service.read(principal, query, false, false, true);
+  assert.equal(reads, 1);
+  assert.deepEqual(
+    (selection(pending.calls, "count").where as { id: unknown }).id,
+    { in: [recovery.id] },
+  );
+  assert.equal(isRecoveryListResponse(page), true);
+  assert.deepEqual(page.items[0]?.pendingRetry, {
+    attemptsMade: 0,
+    nextAttemptAt: holdUntil.toISOString(),
+    reason: "RECIPIENT_COOLDOWN",
+  });
 });
 
 test("first page advertises Next and does not request data beyond page size", async () => {
