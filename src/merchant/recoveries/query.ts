@@ -9,12 +9,18 @@ export type RecoveryStatusFilter =
   | "EXPIRED"
   | "CANCELLED";
 export type RecoveryPageSize = 10 | 20 | 25 | 50;
-export type RecoveryDeliveryFilter = "confirmed" | "failed" | "pending";
+export type RecoveryDeliveryFilter =
+  "confirmed" | "failed" | "pending" | "history";
 
 export function isRecoveryDeliveryFilter(
   value: unknown,
 ): value is RecoveryDeliveryFilter {
-  return value === "confirmed" || value === "failed" || value === "pending";
+  return (
+    value === "confirmed" ||
+    value === "failed" ||
+    value === "pending" ||
+    value === "history"
+  );
 }
 
 export interface RecoveryListQuery {

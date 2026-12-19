@@ -5,6 +5,7 @@ import { MerchantRecoveryListService } from "../../../../src/merchant/recoveries
 import { RecoveryListIntegrityError } from "../../../../src/merchant/recoveries/contract.js";
 import { isRecoveryListResponse } from "../../../../src/merchant/recoveries/schema.js";
 import { wooInitialDeliveryJobId } from "../../../../src/merchant/recoveries/pending-initial-delivery.js";
+import { merchantCheckoutHistory } from "../../../../src/merchant/recoveries/merchant-visibility.js";
 
 const principal: WooInstallationPrincipal = {
   installationId: "woo-install",
@@ -232,6 +233,32 @@ test("zero-count response omits the page query", async () => {
     calls.some(({ operation }) => operation === "page"),
     false,
   );
+});
+
+test("checkout history applies the pre-send cancellation predicate within the requested shop and filters", async () => {
+  const { service, calls } = makeService({
+    rows: [
+      {
+        ...recovery,
+        status: "CANCELLED",
+        statusHistory: [{ reason: "CHECKOUT_RESUMED" }],
+      },
+    ],
+  });
+  const response = await service.read(
+    principal,
+    new URLSearchParams("delivery=history&status=CANCELLED"),
+    false,
+    true,
+  );
+  const where = selection(calls, "count").where as Record<string, unknown>;
+  assert.equal(where.shopId, principal.shopId);
+  assert.equal(where.status, "CANCELLED");
+  assert.deepEqual(where.AND, [merchantCheckoutHistory]);
+  assert.deepEqual(selection(calls, "page").where, where);
+  assert.equal(isRecoveryListResponse(response), true);
+  assert.equal(response.delivery, "history");
+  assert.equal(response.items[0]?.cancellationReason, "CHECKOUT_RESUMED");
 });
 
 test("Delivery failed requires a failed provider message and excludes confirmed outreach", async () => {
