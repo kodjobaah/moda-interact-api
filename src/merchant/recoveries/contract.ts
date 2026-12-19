@@ -24,6 +24,7 @@ export interface RecoveryListItem {
   capacityBlocked?: true;
   pendingRetry?: PendingDeliveryRetry;
   cancellationReason?: RecoveryCancellationReason;
+  cycle?: number;
   detectedAt: string;
   lastActivityAt: string;
   totalPrice: string | null;

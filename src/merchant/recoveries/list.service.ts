@@ -12,6 +12,7 @@ import {
   merchantRecoveryWithSentMessage,
 } from "./merchant-visibility.js";
 import { projectRecoveryCustomer } from "./customer-display.js";
+import { readLatestCheckoutCyclePage } from "./checkout-cycle-list.js";
 import { readPendingDeliveryRetries } from "./pending-delivery.js";
 import {
   readPendingInitialDeliveries,
@@ -156,9 +157,10 @@ export class MerchantRecoveryListService {
     page: number,
     includeCustomer = false,
     includePhone = false,
+    groupCycles = false,
   ) {
     return this.database.$transaction((tx) =>
-      readManualApprovals(tx, shopId, page, includeCustomer, includePhone),
+      readManualApprovals(tx, shopId, page, includeCustomer, includePhone, groupCycles),
     );
   }
 
@@ -180,6 +182,7 @@ export class MerchantRecoveryListService {
     includeCapacity = false,
     includeCancellationReason = false,
     includeInitialDeliveries = false,
+    groupCycles = false,
   ): Promise<RecoveryListResponse> {
     return this.database.$transaction(
       async (tx: Prisma.TransactionClient) => {
@@ -257,18 +260,24 @@ export class MerchantRecoveryListService {
         if (query.delivery === "pending") where.id = { in: pendingIds };
         if (query.delivery === "failed" && pendingIds.length > 0)
           where.id = { notIn: pendingIds };
-        const total = await tx.checkoutRecovery.count({ where });
+        const grouped = groupCycles
+          ? await readLatestCheckoutCyclePage(tx, principal.shopId, query, pendingIds)
+          : null;
+        const cycles = new Map(grouped?.rows.map(({ id, cycle }) => [id, cycle]));
+        const total = grouped?.total ?? await tx.checkoutRecovery.count({ where });
         if (!Number.isSafeInteger(total) || total < 0)
           throw new RecoveryListIntegrityError();
         const totalPages = Math.max(1, Math.ceil(total / query.pageSize));
-        const page = Math.min(query.page, totalPages);
+        const page = grouped?.page ?? Math.min(query.page, totalPages);
         const records =
           total === 0
             ? []
             : await tx.checkoutRecovery.findMany({
-                where,
+                where: grouped
+                  ? { shopId: principal.shopId, id: { in: [...cycles.keys()] } }
+                  : where,
                 orderBy: [{ detectedAt: "desc" }, { id: "desc" }],
-                skip: (page - 1) * query.pageSize,
+                skip: grouped ? 0 : (page - 1) * query.pageSize,
                 take: query.pageSize,
                 select: {
                   ...(includeCapacity
@@ -279,6 +288,8 @@ export class MerchantRecoveryListService {
                     : {}),
                 },
               });
+        if (grouped && records.length !== grouped.rows.length)
+          throw new RecoveryListIntegrityError();
         return {
           schemaVersion: 1,
           timeZone: query.timeZone,
@@ -294,11 +305,15 @@ export class MerchantRecoveryListService {
           hasPrevious: page > 1,
           hasNext: page < totalPages,
           items: records.map((record) => {
-            const item = project(
+            const cycle = cycles.get(record.id);
+            const item = {
+              ...project(
               record,
               principal.shopId,
               includeCancellationReason,
-            );
+              ),
+              ...(cycle === undefined ? {} : { cycle }),
+            };
             if (query.delivery !== "pending") return item;
             const pendingRetry = pending?.get(record.id);
             if (!pendingRetry) throw new RecoveryListIntegrityError();

@@ -54,6 +54,7 @@ function makeService(
     installation?: unknown;
     total?: number;
     rows?: unknown[];
+    groupedRows?: { id: string; cycle: number }[];
     pendingRows?: { id: string; nextAttemptAt: Date; attemptsMade: number }[];
     initialRows?: { recoveryId: string; attemptId: string; holdUntil: Date }[];
     readInitialDueTimes?: (
@@ -74,10 +75,17 @@ function makeService(
     ) => {
       calls.push({ operation: "transaction", input });
       return callback({
-        $queryRaw: async (query: { text: string }) =>
-          query.text.includes('AS "holdUntil"')
+        $queryRaw: async (query: { text: string } | TemplateStringsArray) => {
+          if (Array.isArray(query)) {
+            const statement = (query as TemplateStringsArray).join("");
+            if (statement.includes("count(*) AS total"))
+              return [{ total: BigInt(options.groupedRows?.length ?? 0) }];
+            return options.groupedRows ?? [];
+          }
+          return (query as { text: string }).text.includes('AS "holdUntil"')
             ? (options.initialRows ?? [])
-            : (options.pendingRows ?? []),
+            : (options.pendingRows ?? []);
+        },
         shop: {
           findUnique: async (args: unknown) => {
             calls.push({ operation: "shop", input: args });
@@ -259,6 +267,25 @@ test("checkout history applies the pre-send cancellation predicate within the re
   assert.equal(isRecoveryListResponse(response), true);
   assert.equal(response.delivery, "history");
   assert.equal(response.items[0]?.cancellationReason, "CHECKOUT_RESUMED");
+});
+
+test("the grouped list hydrates only the selected latest cycle and exposes no checkout key", async () => {
+  const { service, calls } = makeService({
+    groupedRows: [{ id: recovery.id, cycle: 2 }],
+    rows: [recovery],
+  });
+  const result = await service.read(
+    principal,
+    new URLSearchParams("delivery=confirmed"),
+    false, false, false, true,
+  );
+  assert.equal(result.total, 1);
+  assert.equal(result.items[0]?.cycle, 2);
+  assert.equal(isRecoveryListResponse(result), true);
+  assert.doesNotMatch(JSON.stringify(result), /private-checkout-token/);
+  assert.deepEqual(selection(calls, "page").where, {
+    shopId: principal.shopId, id: { in: [recovery.id] },
+  });
 });
 
 test("Delivery failed requires a failed provider message and excludes confirmed outreach", async () => {

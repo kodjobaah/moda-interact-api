@@ -54,6 +54,7 @@ test("API-009 schema fixes pagination/filter bounds and installation-only shop a
       "X-Moda-Recovery-Capacity",
       "X-Moda-Recovery-Cancellation-Reason",
       "X-Moda-Pending-Initial-Delivery",
+      "X-Moda-Recovery-Checkout-Cycles",
       "from",
       "to",
       "q",

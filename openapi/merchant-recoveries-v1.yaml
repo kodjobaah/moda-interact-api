@@ -38,6 +38,10 @@ paths:
           in: header
           schema: { type: string, const: "1" }
           description: Include first sends delayed by a recipient marketing cooldown when requesting the pending view.
+        - name: X-Moda-Recovery-Checkout-Cycles
+          in: header
+          schema: { type: string, const: "1" }
+          description: Return the latest saved cycle per checkout, then apply the list filters.
         - name: from
           in: query
           schema:
@@ -195,6 +199,11 @@ components:
       required:
         [id, status, detectedAt, lastActivityAt, totalPrice, currency, customer]
       properties:
+        cycle:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: Checkout cycle number, included when the checkout-cycles header is sent.
         id:
           type: string
           maxLength: 191

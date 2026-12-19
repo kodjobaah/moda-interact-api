@@ -106,6 +106,9 @@ export interface RecoveryDetailMessage {
   } | null;
 }
 export interface RecoveryRelatedItem {
+  cycle?: number;
+  basket?: RecoveryBasket;
+  cancellationReason?: RecoveryCancellationReason;
   id: string;
   status: CheckoutRecoveryStatus;
   value: RecoveryValue;
