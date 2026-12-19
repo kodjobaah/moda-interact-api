@@ -41,6 +41,7 @@ const recoverySelect = {
   status: true,
   shopId: true,
   customerId: true,
+  checkoutToken: true,
   totalPrice: true,
   currency: true,
   lineItems: true,
@@ -100,6 +101,36 @@ interface ReadContext<Owned extends OwnedRecovery> {
   tx: ReadTransaction;
   owned: Owned;
   timeZone: string;
+}
+
+function storedInternationalPhone(
+  value: string | null | undefined,
+): string | null {
+  if (!value || !/^\+?[1-9][0-9]{6,14}$/.test(value)) return null;
+  return value.startsWith("+") ? value : `+${value}`;
+}
+
+async function readCustomerPhone(
+  tx: ReadTransaction,
+  recovery: Prisma.CheckoutRecoveryGetPayload<{
+    select: typeof recoverySelect;
+  }>,
+): Promise<string | null> {
+  const initial = recovery.outreachAttempts.find(
+    (attempt) => attempt.sequence === 1 && attempt.trigger === "INITIAL",
+  );
+  const recipient = storedInternationalPhone(initial?.recipient);
+  if (recipient || !recovery.customerId) return recipient;
+
+  const phones = await tx.customerPhone.findMany({
+    where: { customerId: recovery.customerId, endedAt: null },
+    select: { phone: true, whatsappCanonicalPhone: true },
+    take: 2,
+  });
+  if (phones.length !== 1) return null;
+  return storedInternationalPhone(
+    phones[0]?.whatsappCanonicalPhone ?? phones[0]?.phone,
+  );
 }
 
 export class MerchantRecoveryDetailService {
@@ -192,6 +223,8 @@ export class MerchantRecoveryDetailService {
     principal: WooInstallationPrincipal,
     recoveryId: string,
     includeCancellationReason = false,
+    includeCustomerPhone = false,
+    includeNativeCheckoutKey = false,
   ): Promise<RecoveryDetailSummary | null> {
     return this.withOwned(
       principal,
@@ -208,7 +241,7 @@ export class MerchantRecoveryDetailService {
         }),
       async ({ tx, owned, timeZone }) => {
         const now = new Date();
-        const [restriction, conversation] = await Promise.all([
+        const [restriction, conversation, phone] = await Promise.all([
           tx.shopHumanMessagingRestriction.findUnique({
             where: { shopId: principal.shopId },
             select: { status: true },
@@ -224,6 +257,9 @@ export class MerchantRecoveryDetailService {
             owned.outreachAttempts,
             now,
           ),
+          includeCustomerPhone && owned.customer
+            ? readCustomerPhone(tx, owned)
+            : null,
         ]);
         const value = recoveryValue(owned.totalPrice, owned.currency);
         return {
@@ -234,6 +270,12 @@ export class MerchantRecoveryDetailService {
           ...(includeCancellationReason
             ? projectCancellationReason(owned)
             : {}),
+          ...(includeNativeCheckoutKey &&
+          owned.customer &&
+          !owned.customer.email?.trim() &&
+          /^[A-Za-z0-9][A-Za-z0-9._:~-]{0,127}$/.test(owned.checkoutToken)
+            ? { nativeCheckoutKey: owned.checkoutToken }
+            : {}),
           value,
           basket: recoveryBasket(owned.lineItems, value, owned.currency),
           conversation,
@@ -243,6 +285,7 @@ export class MerchantRecoveryDetailService {
                 firstName: boundedText(owned.customer.firstName, 80),
                 lastName: boundedText(owned.customer.lastName, 80),
                 email: boundedText(owned.customer.email, 320),
+                ...(includeCustomerPhone ? { phone } : {}),
               }
             : null,
           hasConversation: Boolean(owned.conversation),

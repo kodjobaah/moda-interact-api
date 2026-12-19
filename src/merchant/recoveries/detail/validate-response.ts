@@ -159,6 +159,9 @@ export function isDetailSummary(
       ...(Object.hasOwn(value, "cancellationReason")
         ? ["cancellationReason"]
         : []),
+      ...(Object.hasOwn(value, "nativeCheckoutKey")
+        ? ["nativeCheckoutKey"]
+        : []),
     ]) ||
     value.schemaVersion !== 1 ||
     !ID.test(String(value.id)) ||
@@ -178,12 +181,28 @@ export function isDetailSummary(
     return false;
   const customer = value.customer;
   if (
+    Object.hasOwn(value, "nativeCheckoutKey") &&
+    (customer === null ||
+      typeof value.nativeCheckoutKey !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:~-]{0,127}$/.test(value.nativeCheckoutKey))
+  )
+    return false;
+  if (
     customer !== null &&
     (!isObject(customer) ||
-      !hasKeys(customer, ["firstName", "lastName", "email"]) ||
+      !hasKeys(customer, [
+        "firstName",
+        "lastName",
+        "email",
+        ...(Object.hasOwn(customer, "phone") ? ["phone"] : []),
+      ]) ||
       !isStringOrNull(customer.firstName, 80) ||
       !isStringOrNull(customer.lastName, 80) ||
-      !isStringOrNull(customer.email, 320))
+      !isStringOrNull(customer.email, 320) ||
+      (Object.hasOwn(customer, "phone") &&
+        customer.phone !== null &&
+        (typeof customer.phone !== "string" ||
+          !/^\+[1-9][0-9]{6,14}$/.test(customer.phone))))
   )
     return false;
   const milestones = value.milestones;

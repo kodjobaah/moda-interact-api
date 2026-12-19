@@ -109,9 +109,14 @@ export function createMerchantRecoveryDetailRoute(options: {
                 ? await service.outreach(principal, recoveryId)
                 : section === "delivery"
                   ? await service.delivery(principal, recoveryId)
-                  : request.headers?.[cancellationReasonHeader] === "1"
-                    ? await service.summary(principal, recoveryId, true)
-                    : await service.summary(principal, recoveryId);
+                  : await service.summary(
+                      principal,
+                      recoveryId,
+                      request.headers?.[cancellationReasonHeader] === "1",
+                      request.headers?.["x-moda-recovery-customer-phone"] ===
+                        "1",
+                      request.headers?.["x-moda-recovery-native-email"] === "1",
+                    );
         if (result === null) {
           send(response, 404, { error: "not_found" });
           return true;
