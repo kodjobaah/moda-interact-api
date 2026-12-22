@@ -13,6 +13,7 @@ import { createMerchantRecoverySummaryRoute } from "../merchant/recovery-summary
 import { MerchantRecoveryPolicyService } from "../merchant/recovery-policy/service.js";
 import { createMerchantRecoveryPolicyRoute } from "../merchant/recovery-policy/routes.js";
 import { MerchantRecoveryListService } from "../merchant/recoveries/list.service.js";
+import type { ReadWooInitialDueTimes } from "../merchant/recoveries/pending-initial-delivery.js";
 import { createMerchantRecoveriesRoute } from "../merchant/recoveries/routes.js";
 import { MerchantRecoveryDetailService } from "../merchant/recoveries/detail/read.service.js";
 import { createMerchantRecoveryDetailRoute } from "../merchant/recoveries/detail/routes.js";
@@ -66,6 +67,7 @@ export function createMerchantRoutes(options: {
   environment: string;
   platformConfiguration?: ApiPlatformConfigurationReader;
   supportTranslationDispatch?: SupportTranslationDispatch;
+  readWooInitialDueTimes?: ReadWooInitialDueTimes;
 }): readonly ApiRouteHandler[] {
   const { prisma, authenticator, logger, environment } = options;
   const commerceEnvironment = commerceEnvironmentForApi(environment);
@@ -234,7 +236,7 @@ export function createMerchantRoutes(options: {
       logger,
     }),
     createMerchantRecoveriesRoute({
-      service: new MerchantRecoveryListService(prisma),
+      service: new MerchantRecoveryListService(prisma, undefined, options.readWooInitialDueTimes),
       authenticator,
       logger,
     }),

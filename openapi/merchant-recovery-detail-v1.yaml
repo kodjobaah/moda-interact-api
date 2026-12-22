@@ -172,6 +172,14 @@ components:
                 firstName: { type: [string, "null"] }
                 lastName: { type: [string, "null"] }
                 email: { type: [string, "null"] }
+                phone:
+                  type: [string, "null"]
+                  pattern: '^\+[1-9][0-9]{6,14}$'
+                  description: Present when requested. Uses the original outreach recipient or the customer's single active international number.
+        nativeCheckoutKey:
+          type: string
+          pattern: '^[A-Za-z0-9][A-Za-z0-9._:~-]{0,127}$'
+          description: Available to the authenticated WooCommerce installation on request for a recovery with a customer. The WordPress proxy consumes this reference server-side and removes it before responding to the merchant browser.
         milestones:
           type: object
           additionalProperties: false
@@ -310,6 +318,30 @@ components:
           items: { $ref: "#/components/schemas/Related" }
         previousCursor: { type: [string, "null"] }
         nextCursor: { type: [string, "null"] }
+    CheckoutCycle:
+      type: object
+      additionalProperties: false
+      required: [id, status, detectedAt, value, cycle, basket]
+      properties:
+        id: { type: string }
+        status: { type: string }
+        detectedAt: { type: string, format: date-time }
+        value: { $ref: "#/components/schemas/Money" }
+        cycle: { type: integer, minimum: 1, maximum: 2147483647 }
+        basket: { $ref: "#/components/schemas/Basket" }
+        cancellationReason: { type: string, pattern: "^[A-Z][A-Z0-9_]{0,63}$" }
+    CheckoutCyclePage:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, items, previousCursor, nextCursor]
+      properties:
+        schemaVersion: { type: integer, const: 1 }
+        items:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/CheckoutCycle" }
+        previousCursor: { type: [string, "null"] }
+        nextCursor: { type: [string, "null"] }
   responses:
     BadRequest:
       description: Invalid query/path/cursor
@@ -332,6 +364,14 @@ paths:
           in: header
           schema: { type: string, const: "1" }
           description: Include the known reason for a cancelled recovery.
+        - name: X-Moda-Recovery-Customer-Phone
+          in: header
+          schema: { type: string, const: "1" }
+          description: Include the captured customer phone number in the merchant summary.
+        - name: X-Moda-Recovery-Native-Email
+          in: header
+          schema: { type: string, const: "1" }
+          description: Include the checkout reference used for a local WooCommerce billing email lookup.
       responses:
         "200":
           description: Recovery summary
@@ -386,6 +426,24 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RelatedPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/IntegrityConflict" }
+        "500": { $ref: "#/components/responses/InternalFailure" }
+  /v1/merchant/recoveries/{recoveryId}/cycles:
+    get:
+      operationId: listEarlierCheckoutCycles
+      description: Earlier recovery cycles for the same checkout within the authenticated store, at most five per page. Use each cycle's existing messages endpoint for its conversation.
+      parameters:
+        - $ref: "#/components/parameters/recoveryId"
+        - $ref: "#/components/parameters/cursor"
+      responses:
+        "200":
+          description: Earlier cycles and their saved baskets
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckoutCyclePage" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }

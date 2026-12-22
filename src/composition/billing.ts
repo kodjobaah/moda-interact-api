@@ -13,6 +13,12 @@ import { RecoveryCreditPurchaseCommandService } from "../billing/commands/recove
 import { createBillingCommandRoutes } from "../billing/commands/routes.js";
 import { WooBillingClient } from "../woocommerce/billing/woo-billing-client.js";
 import {
+  isStripeCheckoutId,
+  StripeBillingClient,
+} from "../billing/stripe/client.js";
+import { createStripeBillingWebhookRoute } from "../billing/stripe/webhook-route.js";
+import type { ApiPlatformConfigurationReader } from "../platform-configuration/service.js";
+import {
   resolveWooBillingConfiguration,
   type WooBillingConfigurationReader,
 } from "./woo-billing-configuration.js";
@@ -23,24 +29,56 @@ export function createBillingRoutes(options: {
   authenticator: WooInstallationAuthenticator;
   logger: StructuredLogger;
   wooBilling: RuntimeConfig["wooBilling"];
-  platformConfiguration?: WooBillingConfigurationReader;
+  platformConfiguration?: WooBillingConfigurationReader &
+    Pick<
+      ApiPlatformConfigurationReader,
+      "readWooBillingProvider" | "requireStripeBillingConfiguration"
+    >;
 }): readonly ApiRouteHandler[] {
   const { prisma, authenticator, logger, wooBilling, platformConfiguration } =
     options;
-  const resolveWooBillingClient = platformConfiguration
-    ? async () =>
-        new WooBillingClient(
-          await resolveWooBillingConfiguration(
-            platformConfiguration,
-            wooBilling,
-            logger,
-            "command",
-          ),
-          fetch,
-          logger,
-        )
-    : undefined;
+  const resolveProvider = async (
+    shopId: string,
+    useExistingSubscription: boolean,
+  ) => {
+    if (!platformConfiguration)
+      throw new Error("billing_configuration_unavailable");
+    const current = useExistingSubscription
+      ? await prisma.subscription.findUnique({
+          where: { shopId },
+          select: { providerSubscriptionId: true },
+        })
+      : null;
+    const reference = current?.providerSubscriptionId;
+    const useStripe = reference
+      ? isStripeCheckoutId(reference)
+      : (await platformConfiguration.readWooBillingProvider()) === "stripe";
+    if (useStripe)
+      return new StripeBillingClient(
+        await platformConfiguration.requireStripeBillingConfiguration(),
+      );
+    return new WooBillingClient(
+      await resolveWooBillingConfiguration(
+        platformConfiguration,
+        wooBilling,
+        logger,
+        "command",
+      ),
+      fetch,
+      logger,
+    );
+  };
   return [
+    ...(platformConfiguration
+      ? [
+          createStripeBillingWebhookRoute({
+            prisma,
+            resolveConfiguration: () =>
+              platformConfiguration.requireStripeBillingConfiguration(),
+            logger,
+          }),
+        ]
+      : []),
     createWooPurchaseHistoryRoute({
       authenticator,
       service: new WooPurchaseHistoryReadService(prisma),
@@ -56,17 +94,20 @@ export function createBillingRoutes(options: {
       logger,
     }),
     createBillingCommandRoutes({
-      ...(resolveWooBillingClient
+      ...(platformConfiguration
         ? {
             recurringSubscriptionCommandService:
               new RecurringSubscriptionCommandService(
                 prisma,
-                resolveWooBillingClient,
+                (principal, kind) =>
+                  resolveProvider(
+                    principal.shopId,
+                    kind !== "SUBSCRIPTION_CREATE",
+                  ),
               ),
             recoveryCreditPurchaseCommandService:
-              new RecoveryCreditPurchaseCommandService(
-                prisma,
-                resolveWooBillingClient,
+              new RecoveryCreditPurchaseCommandService(prisma, (principal) =>
+                resolveProvider(principal.shopId, true),
               ),
           }
         : {}),

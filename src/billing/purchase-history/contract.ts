@@ -26,6 +26,7 @@ export interface RefundSummary {
 
 export interface PurchaseHistoryRow {
   id: string;
+  paymentProvider?: "STRIPE";
   status: "REQUESTED" | "ACTIVE" | "WITHDRAWN" | "COMPLETED" | "REFUNDED";
   createdAt: string;
   activatedAt: string | null;

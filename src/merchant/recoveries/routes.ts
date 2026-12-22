@@ -6,6 +6,8 @@ import {
 } from "../../auth/woo-installation/authenticator.js";
 import { RecoveryListIntegrityError } from "./contract.js";
 import { cancellationReasonHeader } from "./cancellation-reason.js";
+import { checkoutCyclesHeader } from "./checkout-cycle-list.js";
+import { pendingInitialDeliveryHeader } from "./pending-initial-delivery.js";
 import { InvalidRecoveryListQuery } from "./query.js";
 import { isRecoveryListResponse } from "./schema.js";
 import type { MerchantRecoveryListService } from "./list.service.js";
@@ -69,8 +71,14 @@ export function createMerchantRecoveriesRoute(options: {
         if ((request.url?.length ?? 0) > 2048 || hasRequestBody(request))
           throw new InvalidRecoveryListQuery();
         const capacity = request.headers?.["x-moda-recovery-capacity"] === "1";
-        const result = await (request.headers?.[cancellationReasonHeader] ===
-        "1"
+        const cancellation = request.headers?.[cancellationReasonHeader] === "1";
+        const initialDeliveries = request.headers?.[pendingInitialDeliveryHeader] === "1";
+        const grouped = request.headers?.[checkoutCyclesHeader] === "1";
+        const result = await (grouped
+          ? service.read(principal, url.searchParams, capacity, cancellation, initialDeliveries, true)
+          : initialDeliveries
+          ? service.read(principal, url.searchParams, capacity, cancellation, true)
+          : cancellation
           ? service.read(principal, url.searchParams, capacity, true)
           : capacity
             ? service.read(principal, url.searchParams, true)
@@ -137,6 +145,7 @@ async function handleManualApproval(
       Number(page),
       request.headers["x-moda-recovery-approval-customer"] === "1",
       request.headers["x-moda-recovery-approval-phone"] === "1",
+      ...(request.headers[checkoutCyclesHeader] === "1" ? [true] as const : [] as const),
     );
     sendJson(response, result ? 200 : 409, result ?? { error: "shop_unavailable" });
     return;

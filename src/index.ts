@@ -1,5 +1,6 @@
 import { createLogger } from "@modainteract/moda-interact-shared/logging";
 import { WooInstallationAuthenticator } from "./auth/woo-installation/authenticator.js";
+import { createPublicPricingRoute } from "./billing/public-pricing/routes.js";
 import { createBillingRoutes } from "./composition/billing.js";
 import { createMerchantRoutes } from "./composition/merchant.js";
 import { composeApiRoutes } from "./composition/routes.js";
@@ -24,13 +25,14 @@ async function main(): Promise<void> {
     const authenticator = new WooInstallationAuthenticator(database.prisma);
     const platformConfiguration = createApiPlatformConfigurationReader({
       prisma: database.prisma,
-      environment: config.environment,
+      environment: config.deploymentEnvironment ?? config.environment,
       logger,
     });
     const supportTranslations = new MerchantSupportTranslationDispatcher(
       process.env.REDIS_URL,
       logger,
     );
+    const activityQueues = createWooCheckoutRedisProducer(process.env.REDIS_URL);
     const merchant = createMerchantRoutes({
       prisma: database.prisma,
       authenticator,
@@ -38,6 +40,7 @@ async function main(): Promise<void> {
       environment: config.environment,
       platformConfiguration,
       supportTranslationDispatch: supportTranslations,
+      readWooInitialDueTimes: activityQueues.readWooInitialDueTimes,
     });
     const billing = createBillingRoutes({
       prisma: database.prisma,
@@ -46,9 +49,6 @@ async function main(): Promise<void> {
       wooBilling: config.wooBilling,
       platformConfiguration,
     });
-    const activityQueues = createWooCheckoutRedisProducer(
-      process.env.REDIS_URL,
-    );
     const woo = createWooRoutes({
       prisma: database.prisma,
       config,
@@ -67,6 +67,7 @@ async function main(): Promise<void> {
       wooShopBrand: woo.shopBrand,
       wooRecoverySelection: woo.recoverySelection,
       wooRecoveryRestore: woo.recoveryRestore,
+      publicPricing: createPublicPricingRoute(database.prisma, logger),
       merchant,
       billing,
       wooInstallation: woo.installation,

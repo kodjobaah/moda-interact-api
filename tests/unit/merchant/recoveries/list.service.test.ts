@@ -4,6 +4,8 @@ import type { WooInstallationPrincipal } from "../../../../src/auth/woo-installa
 import { MerchantRecoveryListService } from "../../../../src/merchant/recoveries/list.service.js";
 import { RecoveryListIntegrityError } from "../../../../src/merchant/recoveries/contract.js";
 import { isRecoveryListResponse } from "../../../../src/merchant/recoveries/schema.js";
+import { wooInitialDeliveryJobId } from "../../../../src/merchant/recoveries/pending-initial-delivery.js";
+import { merchantCheckoutHistory } from "../../../../src/merchant/recoveries/merchant-visibility.js";
 
 const principal: WooInstallationPrincipal = {
   installationId: "woo-install",
@@ -52,6 +54,12 @@ function makeService(
     installation?: unknown;
     total?: number;
     rows?: unknown[];
+    groupedRows?: { id: string; cycle: number }[];
+    pendingRows?: { id: string; nextAttemptAt: Date; attemptsMade: number }[];
+    initialRows?: { recoveryId: string; attemptId: string; holdUntil: Date }[];
+    readInitialDueTimes?: (
+      jobIds: readonly string[],
+    ) => Promise<(number | null)[]>;
   } = {},
 ) {
   const calls: Array<{ operation: string; input: unknown }> = [];
@@ -67,6 +75,17 @@ function makeService(
     ) => {
       calls.push({ operation: "transaction", input });
       return callback({
+        $queryRaw: async (query: { text: string } | TemplateStringsArray) => {
+          if (Array.isArray(query)) {
+            const statement = (query as TemplateStringsArray).join("");
+            if (statement.includes("count(*) AS total"))
+              return [{ total: BigInt(options.groupedRows?.length ?? 0) }];
+            return options.groupedRows ?? [];
+          }
+          return (query as { text: string }).text.includes('AS "holdUntil"')
+            ? (options.initialRows ?? [])
+            : (options.pendingRows ?? []);
+        },
         shop: {
           findUnique: async (args: unknown) => {
             calls.push({ operation: "shop", input: args });
@@ -96,6 +115,7 @@ function makeService(
     service: new MerchantRecoveryListService(
       db as never,
       () => new Date("2026-10-11T19:30:00.000Z"),
+      options.readInitialDueTimes,
     ),
     calls,
   };
@@ -221,6 +241,167 @@ test("zero-count response omits the page query", async () => {
     calls.some(({ operation }) => operation === "page"),
     false,
   );
+});
+
+test("checkout history applies the pre-send cancellation predicate within the requested shop and filters", async () => {
+  const { service, calls } = makeService({
+    rows: [
+      {
+        ...recovery,
+        status: "CANCELLED",
+        statusHistory: [{ reason: "CHECKOUT_RESUMED" }],
+      },
+    ],
+  });
+  const response = await service.read(
+    principal,
+    new URLSearchParams("delivery=history&status=CANCELLED"),
+    false,
+    true,
+  );
+  const where = selection(calls, "count").where as Record<string, unknown>;
+  assert.equal(where.shopId, principal.shopId);
+  assert.equal(where.status, "CANCELLED");
+  assert.deepEqual(where.AND, [merchantCheckoutHistory]);
+  assert.deepEqual(selection(calls, "page").where, where);
+  assert.equal(isRecoveryListResponse(response), true);
+  assert.equal(response.delivery, "history");
+  assert.equal(response.items[0]?.cancellationReason, "CHECKOUT_RESUMED");
+});
+
+test("the grouped list hydrates only the selected latest cycle and exposes no checkout key", async () => {
+  const { service, calls } = makeService({
+    groupedRows: [{ id: recovery.id, cycle: 2 }],
+    rows: [recovery],
+  });
+  const result = await service.read(
+    principal,
+    new URLSearchParams("delivery=confirmed"),
+    false, false, false, true,
+  );
+  assert.equal(result.total, 1);
+  assert.equal(result.items[0]?.cycle, 2);
+  assert.equal(isRecoveryListResponse(result), true);
+  assert.doesNotMatch(JSON.stringify(result), /private-checkout-token/);
+  assert.deepEqual(selection(calls, "page").where, {
+    shopId: principal.shopId, id: { in: [recovery.id] },
+  });
+});
+
+test("Delivery failed requires a failed provider message and excludes confirmed outreach", async () => {
+  const confirmed = makeService();
+  const failed = makeService();
+  const confirmedPage = await confirmed.service.read(
+    principal,
+    new URLSearchParams("delivery=confirmed&q=Ada"),
+  );
+  const failedPage = await failed.service.read(
+    principal,
+    new URLSearchParams("delivery=failed&q=Ada"),
+  );
+  const confirmedWhere = selection(confirmed.calls, "count").where as {
+    OR: unknown;
+    AND: unknown[];
+  };
+  const failedWhere = selection(failed.calls, "count").where as {
+    OR: Array<{
+      conversation: { is: { messages: { some: Record<string, unknown> } } };
+    }>;
+    AND: unknown[];
+  };
+  assert.equal(confirmedPage.delivery, "confirmed");
+  assert.equal(failedPage.delivery, "failed");
+  assert.ok(
+    isRecoveryListResponse(confirmedPage) && isRecoveryListResponse(failedPage),
+  );
+  assert.equal(failedWhere.OR.length, 2);
+  for (const { conversation } of failedWhere.OR) {
+    const message = conversation.is.messages.some;
+    assert.equal(message.direction, "OUTBOUND");
+    assert.equal(message.status, "FAILED");
+    assert.deepEqual(message.providerMessageId, { not: null });
+    assert.deepEqual(message.failedAt, { not: null });
+    assert.equal(message.deliveredAt, null);
+    assert.equal(message.readAt, null);
+  }
+  assert.deepEqual(failedWhere.AND, [
+    { NOT: { OR: confirmedWhere.OR } },
+    ...confirmedWhere.AND,
+  ]);
+  assert.deepEqual(selection(failed.calls, "page").where, failedWhere);
+  assert.deepEqual(selection(confirmed.calls, "page").where, confirmedWhere);
+});
+
+test("a recorded marketing hold appears only in Pending and includes the retry time and count", async () => {
+  const nextAttemptAt = new Date("2026-10-12T19:30:00.000Z");
+  const pendingRows = [{ id: recovery.id, attemptsMade: 2, nextAttemptAt }];
+  const pending = makeService({ pendingRows });
+  const failed = makeService({ pendingRows, total: 0 });
+  const page = await pending.service.read(
+    principal,
+    new URLSearchParams("delivery=pending"),
+  );
+  const failurePage = await failed.service.read(
+    principal,
+    new URLSearchParams("delivery=failed"),
+  );
+  assert.deepEqual(
+    (selection(pending.calls, "count").where as { id: unknown }).id,
+    {
+      in: [recovery.id],
+    },
+  );
+  assert.deepEqual(
+    (selection(failed.calls, "count").where as { id: unknown }).id,
+    {
+      notIn: [recovery.id],
+    },
+  );
+  assert.equal(isRecoveryListResponse(page), true);
+  assert.deepEqual(page.items[0]?.pendingRetry, {
+    attemptsMade: 2,
+    nextAttemptAt: nextAttemptAt.toISOString(),
+  });
+  assert.deepEqual(failurePage.items, []);
+});
+
+test("only an opted-in pending list returns a first send delayed by recipient cooldown", async () => {
+  const holdUntil = new Date("2026-10-11T21:00:00.000Z");
+  const initialRows = [
+    { recoveryId: recovery.id, attemptId: "initial_123", holdUntil },
+  ];
+  const rows = [{ ...recovery, status: "DETECTED" }];
+  let reads = 0;
+  const makePendingService = (total: number) =>
+    makeService({
+      initialRows,
+      rows,
+      total,
+      async readInitialDueTimes(ids) {
+        reads++;
+        assert.deepEqual(ids, [
+          wooInitialDeliveryJobId(recovery.id, "initial_123"),
+        ]);
+        return [holdUntil.getTime()];
+      },
+    });
+  const query = new URLSearchParams("delivery=pending");
+  const legacyPage = await makePendingService(0).service.read(principal, query);
+  assert.deepEqual(legacyPage.items, []);
+  assert.equal(reads, 0);
+  const pending = makePendingService(1);
+  const page = await pending.service.read(principal, query, false, false, true);
+  assert.equal(reads, 1);
+  assert.deepEqual(
+    (selection(pending.calls, "count").where as { id: unknown }).id,
+    { in: [recovery.id] },
+  );
+  assert.equal(isRecoveryListResponse(page), true);
+  assert.deepEqual(page.items[0]?.pendingRetry, {
+    attemptsMade: 0,
+    nextAttemptAt: holdUntil.toISOString(),
+    reason: "RECIPIENT_COOLDOWN",
+  });
 });
 
 test("first page advertises Next and does not request data beyond page size", async () => {

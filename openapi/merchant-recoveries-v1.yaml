@@ -34,6 +34,14 @@ paths:
           in: header
           schema: { type: string, const: "1" }
           description: Include the known reason for a cancelled recovery.
+        - name: X-Moda-Pending-Initial-Delivery
+          in: header
+          schema: { type: string, const: "1" }
+          description: Include first sends delayed by a recipient marketing cooldown when requesting the pending view.
+        - name: X-Moda-Recovery-Checkout-Cycles
+          in: header
+          schema: { type: string, const: "1" }
+          description: Return the latest saved cycle per checkout, then apply the list filters.
         - name: from
           in: query
           schema:
@@ -68,6 +76,10 @@ paths:
                 CANCELLED,
               ]
             default: all
+        - name: delivery
+          in: query
+          schema: { type: string, enum: [confirmed, failed, pending, history] }
+          description: Confirmed requires a WhatsApp delivery or read receipt. Pending includes active Meta marketing retries and, for clients that opt in, first sends delayed by a recipient marketing cooldown. Failed requires recorded non-delivery without confirmed outreach or an active marketing hold. History includes checkouts cancelled or resumed before a first WhatsApp send. Omit for the original list of sent recoveries.
         - name: page
           in: query
           schema:
@@ -156,6 +168,10 @@ components:
               EXPIRED,
               CANCELLED,
             ]
+        delivery:
+          type: string
+          enum: [confirmed, failed, pending, history]
+          description: Echoes the requested delivery filter when supplied.
         page:
           type: integer
           minimum: 1
@@ -183,6 +199,11 @@ components:
       required:
         [id, status, detectedAt, lastActivityAt, totalPrice, currency, customer]
       properties:
+        cycle:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: Checkout cycle number, included when the checkout-cycles header is sent.
         id:
           type: string
           maxLength: 191
@@ -204,6 +225,15 @@ components:
           type: boolean
           const: true
           description: Initial outreach was blocked by exhausted recovery credits. Present only for detected recoveries when requested.
+        pendingRetry:
+          type: object
+          description: Present only in the pending view. The timestamp is the next scheduled eligibility check. A first send has zero attempts and a reason. The worker rechecks eligibility before it sends.
+          additionalProperties: false
+          required: [nextAttemptAt, attemptsMade]
+          properties:
+            nextAttemptAt: { type: string, format: date-time }
+            attemptsMade: { type: integer, minimum: 0 }
+            reason: { type: string, const: RECIPIENT_COOLDOWN }
         detectedAt:
           type: string
           format: date-time

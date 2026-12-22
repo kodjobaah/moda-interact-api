@@ -121,6 +121,16 @@ export function createApiPlatformConfigurationReader(input: {
       observedRead("woocommerce.billing", "require_billing_credentials", () =>
         service().requireWooBillingCredentials(),
       ),
+    readWooBillingProvider: () =>
+      observedRead("woocommerce.billingProvider", "read_billing_provider", () =>
+        service().readWooBillingProvider(),
+      ),
+    requireStripeBillingConfiguration: () =>
+      observedRead(
+        "stripe.billing",
+        "require_stripe_billing_configuration",
+        () => service().requireStripeBillingConfiguration(),
+      ),
     readMerchantKnowledgeUploadPolicy: () =>
       observedRead("merchant.knowledge.r2", "read_upload_policy", () =>
         service().readMerchantKnowledgeUploadPolicy(),

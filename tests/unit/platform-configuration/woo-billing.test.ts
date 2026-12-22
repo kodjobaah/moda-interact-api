@@ -6,7 +6,10 @@ import {
   parseCredentialKeyring,
 } from "@modainteract/moda-interact-shared/security/credentials/node";
 import { apiPlatformConfigurationAad } from "../../../src/platform-configuration/contracts.js";
-import { ApiPlatformConfigurationError } from "../../../src/platform-configuration/errors.js";
+import {
+  ApiPlatformConfigurationError,
+  type ApiConfigurationKey,
+} from "../../../src/platform-configuration/errors.js";
 import { createApiPlatformConfigurationService } from "../../../src/platform-configuration/service.js";
 import type {
   ApiPlatformConfigurationDatabase,
@@ -24,12 +27,13 @@ function seal(
   version: number,
   payload: unknown,
   aadEnvironment = environment,
+  purpose: ApiConfigurationKey = key,
 ) {
   const envelope = encryptCredential({
     keyring: root,
     activeKeyId: "active",
     plaintext: JSON.stringify(payload),
-    aad: apiPlatformConfigurationAad(aadEnvironment, key, version),
+    aad: apiPlatformConfigurationAad(aadEnvironment, purpose, version),
   });
   return {
     kind: "sealed",
@@ -64,10 +68,15 @@ function fixture(environment = "test") {
       unsealKeyring: root,
     }),
     requests,
-    set(environmentName: string, version: number, value: unknown) {
-      rows.set(`${environmentName}:${key}`, {
+    set(
+      environmentName: string,
+      version: number,
+      value: unknown,
+      purpose: ApiConfigurationKey = key,
+    ) {
+      rows.set(`${environmentName}:${purpose}`, {
         environment: environmentName,
-        key,
+        key: purpose,
         version,
         value,
       });
@@ -100,6 +109,74 @@ async function expectFailure(
       !JSON.stringify(error).includes("db-password"),
   );
 }
+
+test("Stripe credentials are deployment-scoped and reread after rotation or revocation", async () => {
+  const f = fixture();
+  const purpose = "stripe.billing";
+  const stripe = {
+    secretKey: "sk_test_fixture",
+    webhookSecret: "whsec_fixture",
+    subscriptionProductId: "prod_fixture",
+  };
+  f.set(
+    "production",
+    1,
+    seal("production", 1, stripe, "production", purpose),
+    purpose,
+  );
+  await expectFailure(f.service.requireStripeBillingConfiguration(), "MISSING");
+  f.set("test", 1, seal("test", 1, stripe, "test", purpose), purpose);
+  assert.deepEqual(await f.service.requireStripeBillingConfiguration(), stripe);
+
+  const rotated = { ...stripe, webhookSecret: "whsec_rotated" };
+  f.set("test", 2, seal("test", 2, rotated, "test", purpose), purpose);
+  assert.deepEqual(
+    await f.service.requireStripeBillingConfiguration(),
+    rotated,
+  );
+  await expectFailure(
+    f.withoutRoot.requireStripeBillingConfiguration(),
+    "UNSEAL_FAILED",
+  );
+
+  f.set(
+    "test",
+    3,
+    seal(
+      "test",
+      3,
+      { ...rotated, secretKey: "pk_test_fixture" },
+      "test",
+      purpose,
+    ),
+    purpose,
+  );
+  await expectFailure(
+    f.service.requireStripeBillingConfiguration(),
+    "INVALID_VALUE",
+  );
+  f.set("test", 4, { kind: "disabled", schemaVersion: 1 }, purpose);
+  await expectFailure(
+    f.service.requireStripeBillingConfiguration(),
+    "DISABLED",
+  );
+  assert.ok(f.requests.every((request) => request === "test:stripe.billing"));
+});
+
+test("the Admin billing provider policy defaults only on absence", async () => {
+  const f = fixture();
+  const purpose = "woocommerce.billingProvider";
+  assert.equal(await f.service.readWooBillingProvider(), "woocommerce");
+  f.set("test", 1, { provider: "stripe" }, purpose);
+  assert.equal(await f.service.readWooBillingProvider(), "stripe");
+  f.set("test", 2, { provider: "other" }, purpose);
+  await expectFailure(f.service.readWooBillingProvider(), "INVALID_VALUE");
+  f.offline();
+  await expectFailure(
+    f.service.readWooBillingProvider(),
+    "DATABASE_UNAVAILABLE",
+  );
+});
 
 test("Woo billing pair is decrypted atomically once per operation and follows CAS rotation", async () => {
   const f = fixture();

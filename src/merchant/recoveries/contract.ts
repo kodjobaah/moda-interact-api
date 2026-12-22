@@ -1,7 +1,17 @@
 import type { RecoveryCancellationReason } from "./cancellation-reason.js";
-import type { RecoveryStatusFilter, RecoveryPageSize } from "./query.js";
+import type {
+  RecoveryDeliveryFilter,
+  RecoveryStatusFilter,
+  RecoveryPageSize,
+} from "./query.js";
 
 /** Provider-neutral DTO. Formatting, currencies and translations belong to the UI. */
+export interface PendingDeliveryRetry {
+  nextAttemptAt: string;
+  attemptsMade: number;
+  reason?: "RECIPIENT_COOLDOWN";
+}
+
 export interface RecoveryListItem {
   id: string;
   status:
@@ -12,7 +22,9 @@ export interface RecoveryListItem {
     | "EXPIRED"
     | "CANCELLED";
   capacityBlocked?: true;
+  pendingRetry?: PendingDeliveryRetry;
   cancellationReason?: RecoveryCancellationReason;
+  cycle?: number;
   detectedAt: string;
   lastActivityAt: string;
   totalPrice: string | null;
@@ -27,6 +39,7 @@ export interface RecoveryListResponse {
   to: string;
   q: string;
   status: RecoveryStatusFilter;
+  delivery?: RecoveryDeliveryFilter;
   page: number;
   pageSize: RecoveryPageSize;
   total: number;

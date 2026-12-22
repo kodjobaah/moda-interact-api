@@ -28,6 +28,7 @@ function makeRow(overrides: Record<string, unknown> = {}) {
     checkoutToken: "checkout_key_123",
     generation: 2,
     status: "MESSAGE_SENT",
+    initialMessageSent: true,
     completedAt: null,
     expiredAt: null,
     lastExternalActivityAt: new Date(now.getTime() - 60_000),
@@ -75,7 +76,9 @@ test("resolves only the tenant's latest supported eligible recovery and returns 
   });
 
   assert.ok(result);
-  assert.deepEqual(WooRestoreResolveResponseV1Schema.parse(result), {
+  const { initialMessageSent, ...restore } = result;
+  assert.equal(initialMessageSent, true);
+  assert.deepEqual(WooRestoreResolveResponseV1Schema.parse(restore), {
     schemaVersion: "woo.restore.resolve.v1",
     status: "eligible",
     recoveryId,
@@ -90,10 +93,151 @@ test("resolves only the tenant's latest supported eligible recovery and returns 
   assert.match(queries[0]!.sql, /config\."id" = 'default'/);
   assert.match(queries[0]!.sql, /cr\."shopId" =/);
   assert.match(queries[0]!.sql, /MAX\(latest\."generation"\)/);
+  assert.match(queries[0]!.sql, /cr\."messageSentAt" IS NOT NULL/);
   assert.match(queries[0]!.sql, /"whatsapp"\."Conversation"/);
   assert.ok(queries[0]!.values.includes(principal.shopId));
   assert.ok(queries[0]!.values.includes(principal.installationId));
   assert.equal("$executeRaw" in service, false);
+});
+
+test("an unsent recovery can restore without representing an earlier WhatsApp opt-in", async () => {
+  const { service } = harness([
+    makeRow({ status: "DETECTED", initialMessageSent: false }),
+  ]);
+  const result = await service.resolve(principal, {
+    schemaVersion: "woo.restore.resolve.v1",
+    recoveryId,
+    token,
+  });
+  assert.equal(result?.initialMessageSent, false);
+});
+
+test("the resumed link returns its basket repeatedly without changing the original recovery status", async () => {
+  const row = makeRow({
+    status: "CANCELLED",
+    cancelledByCheckoutResumption: true,
+  });
+  const { service, queries } = harness([row]);
+  const request = {
+    schemaVersion: "woo.restore.resolve.v1" as const,
+    recoveryId,
+    token,
+  };
+  assert.equal(await service.resolve(principal, request), null);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await service.resolve(principal, request, true);
+    assert.deepEqual(result?.snapshot, snapshot);
+    assert.equal(result?.checkoutAlreadyResumed, true);
+    assert.equal(result?.initialMessageSent, true);
+  }
+  assert.equal(row.status, "CANCELLED");
+  assert.equal(queries.length, 5);
+  assert.ok(
+    queries.every(({ sql }) => /MAX\(latest\."generation"\)/.test(sql)),
+  );
+});
+
+test("resumed restore still rejects other cancellations, completed and expired checkouts, and invalid links", async () => {
+  const request = {
+    schemaVersion: "woo.restore.resolve.v1" as const,
+    recoveryId,
+    token,
+  };
+  for (const overrides of [
+    { cancelledByCheckoutResumption: false },
+    { completedAt: now },
+    { expiredAt: now },
+    { lastExternalActivityAt: new Date(now.getTime() - 21 * 86_400_000) },
+    {
+      checkoutUrl: restoreUrl.replace(
+        token,
+        Buffer.alloc(32, 9).toString("base64url"),
+      ),
+    },
+    { shopId: "another_shop" },
+  ]) {
+    const { service } = harness([
+      makeRow({
+        status: "CANCELLED",
+        cancelledByCheckoutResumption: true,
+        ...overrides,
+      }),
+    ]);
+    assert.equal(await service.resolve(principal, request, true), null);
+  }
+});
+
+test("billing prefill uses the original outreach recipient for an active or already-resumed checkout", async () => {
+  const request = { recoveryId, token, checkoutKey: "checkout_key_123" };
+  const phone = "+447700900123";
+  const active = makeRow({
+    initialRecipient: phone,
+    latestGeneration: true,
+  });
+  const { service, queries } = harness([active]);
+  assert.equal(await service.resolveBillingPhone(principal, request), phone);
+  assert.match(queries[0]!.sql, /"RecoveryOutreachAttempt"/);
+  assert.match(queries[0]!.sql, /attempt\."sequence" = 1/);
+  assert.match(queries[0]!.sql, /attempt\."trigger" = 'INITIAL'/);
+  assert.ok(queries[0]!.values.includes(request.checkoutKey));
+
+  const resumed = harness([
+    {
+      ...active,
+      status: "CANCELLED",
+      cancelledByCheckoutResumption: true,
+      latestGeneration: false,
+      initialRecipient: phone.slice(1),
+    },
+  ]);
+  assert.equal(
+    await resumed.service.resolveBillingPhone(principal, request),
+    phone,
+  );
+  assert.equal(
+    await resumed.service.resolve(principal, {
+      schemaVersion: "woo.restore.resolve.v1",
+      recoveryId,
+      token,
+    }),
+    null,
+  );
+});
+
+test("billing prefill denies wrong links, carts, shops, and ineligible recovery records", async () => {
+  const request = { recoveryId, token, checkoutKey: "checkout_key_123" };
+  const active = makeRow({
+    initialRecipient: "+447700900123",
+    latestGeneration: true,
+  });
+  for (const overrides of [
+    { checkoutToken: "another_cart" },
+    { shopId: "another_shop" },
+    { installationRevokedAt: now },
+    { installationCredentialVersion: 3 },
+    { status: "CANCELLED", cancelledByCheckoutResumption: false },
+    {
+      status: "CANCELLED",
+      cancelledByCheckoutResumption: true,
+      completedAt: now,
+    },
+    { status: "EXPIRED", expiredAt: now },
+    { latestGeneration: false },
+    { lastExternalActivityAt: new Date(now.getTime() - 21 * 86_400_000) },
+    { initialRecipient: null },
+    { initialRecipient: "invalid" },
+  ]) {
+    const { service } = harness([{ ...active, ...overrides }]);
+    assert.equal(await service.resolveBillingPhone(principal, request), null);
+  }
+  const { service } = harness([active]);
+  assert.equal(
+    await service.resolveBillingPhone(principal, {
+      ...request,
+      token: Buffer.alloc(32, 9).toString("base64url"),
+    }),
+    null,
+  );
 });
 
 test("uniformly denies wrong tenant, terminal, stale, disabled and unsupported recovery state", async () => {

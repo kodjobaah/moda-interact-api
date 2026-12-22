@@ -61,10 +61,12 @@ export interface RecoveryDetailSummary {
   id: string;
   status: CheckoutRecoveryStatus;
   cancellationReason?: RecoveryCancellationReason;
+  nativeCheckoutKey?: string;
   customer: {
     firstName: string | null;
     lastName: string | null;
     email: string | null;
+    phone?: string | null;
   } | null;
   value: RecoveryValue;
   hasConversation: boolean;
@@ -104,6 +106,9 @@ export interface RecoveryDetailMessage {
   } | null;
 }
 export interface RecoveryRelatedItem {
+  cycle?: number;
+  basket?: RecoveryBasket;
+  cancellationReason?: RecoveryCancellationReason;
   id: string;
   status: CheckoutRecoveryStatus;
   value: RecoveryValue;

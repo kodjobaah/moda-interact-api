@@ -22,7 +22,7 @@ import { isRecoveryDeliveryProjection } from "./delivery-projection.js";
 
 export const DETAIL_ROUTE_BASE = "/v1/merchant/recoveries/";
 const PATH =
-  /^\/v1\/merchant\/recoveries\/([^/]+)(?:\/(messages|related|outreach|delivery))?$/;
+  /^\/v1\/merchant\/recoveries\/([^/]+)(?:\/(messages|related|cycles|outreach|delivery))?$/;
 
 function requestHasBody(request: IncomingMessage): boolean {
   for (let index = 0; index < request.rawHeaders.length; index += 2) {
@@ -86,7 +86,7 @@ export function createMerchantRecoveryDetailRoute(options: {
           url.search !== ""
         )
           throw new InvalidRecoveryDetailRequest();
-        if (section === "messages" || section === "related") {
+        if (section === "messages" || section === "related" || section === "cycles") {
           parseDetailNavigation(
             principal.shopId,
             recoveryId,
@@ -105,13 +105,20 @@ export function createMerchantRecoveryDetailRoute(options: {
               )
             : section === "related"
               ? await service.related(principal, recoveryId, url.searchParams)
+              : section === "cycles"
+                ? await service.related(principal, recoveryId, url.searchParams, true)
               : section === "outreach"
                 ? await service.outreach(principal, recoveryId)
                 : section === "delivery"
                   ? await service.delivery(principal, recoveryId)
-                  : request.headers?.[cancellationReasonHeader] === "1"
-                    ? await service.summary(principal, recoveryId, true)
-                    : await service.summary(principal, recoveryId);
+                  : await service.summary(
+                      principal,
+                      recoveryId,
+                      request.headers?.[cancellationReasonHeader] === "1",
+                      request.headers?.["x-moda-recovery-customer-phone"] ===
+                        "1",
+                      request.headers?.["x-moda-recovery-native-email"] === "1",
+                    );
         if (result === null) {
           send(response, 404, { error: "not_found" });
           return true;
@@ -121,6 +128,8 @@ export function createMerchantRecoveryDetailRoute(options: {
             ? isMessagePage(result)
             : section === "related"
               ? isRelatedPage(result)
+              : section === "cycles"
+                ? isRelatedPage(result, true)
               : section === "outreach"
                 ? isOutreachProjection(result) &&
                   result.recoveryId === recoveryId

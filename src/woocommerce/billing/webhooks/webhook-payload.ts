@@ -66,6 +66,7 @@ export function parseWooBillingWebhookPayload(
   if (
     !isRecord(contract) ||
     !isBoundedText(contract.id, 255) ||
+    /^cs_(test|live)_[A-Za-z0-9]+$/.test(contract.id) ||
     !isBoundedText(contract.status, 64)
   ) {
     throw new WooBillingWebhookError(422, "invalid_webhook_payload");

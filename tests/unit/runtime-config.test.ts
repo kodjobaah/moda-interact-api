@@ -2,6 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loadRuntimeConfig } from "../../src/runtime-config.js";
 
+test("staging uses the Admin deployment identity while Node runs in production", () => {
+  const base = { DATABASE_URL: "postgresql://localhost/moda" };
+  const config = loadRuntimeConfig({
+    ...base,
+    NODE_ENV: "production",
+    DEPLOYMENT_ENVIRONMENT_NAME: " Test ",
+  });
+  assert.equal(config.environment, "production");
+  assert.equal(config.deploymentEnvironment, "test");
+});
+
 test("runtime config requires a valid PostgreSQL URL without echoing it", () => {
   const secret = "postgresql://user:private-secret@[";
   assert.throws(

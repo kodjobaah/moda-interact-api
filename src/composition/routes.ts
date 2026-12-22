@@ -10,6 +10,7 @@ export function composeApiRoutes(input: {
   wooShopBrand?: ApiRouteHandler;
   wooRecoverySelection?: ApiRouteHandler;
   wooRecoveryRestore?: ApiRouteHandler;
+  publicPricing?: ApiRouteHandler;
   merchant: readonly ApiRouteHandler[];
   billing: readonly ApiRouteHandler[];
   wooInstallation: ApiRouteHandler;
@@ -23,6 +24,7 @@ export function composeApiRoutes(input: {
     ...(input.wooShopBrand ? [input.wooShopBrand] : []),
     ...(input.wooRecoverySelection ? [input.wooRecoverySelection] : []),
     ...(input.wooRecoveryRestore ? [input.wooRecoveryRestore] : []),
+    ...(input.publicPricing ? [input.publicPricing] : []),
     ...input.merchant,
     ...input.billing,
     input.wooInstallation,

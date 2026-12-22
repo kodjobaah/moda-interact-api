@@ -10,6 +10,8 @@ import type { WooCheckoutPublisher } from "./producer.js";
 import type { WooOrderPublisher } from "./order-producer.js";
 import { WooCheckoutReplayConflict } from "./producer.js";
 import { readWooActivityRequest } from "./request.js";
+import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
+import { WOO_RECOVERY_URL_BLOCKED } from "./recovery-url-policy.js";
 
 function safeErrorDetails(error: unknown, depth = 0): Record<string, unknown> {
   if (!(error instanceof Error))
@@ -33,6 +35,7 @@ export function createWooCheckoutActivityRoute(options: {
   authenticator: Pick<WooInstallationAuthenticator, "authenticate">;
   publisher: WooCheckoutPublisher;
   orderPublisher?: WooOrderPublisher;
+  recoveryUrlBlocked?: (principal: WooInstallationPrincipal) => Promise<boolean>;
   logger: StructuredLogger;
 }) {
   return {
@@ -51,6 +54,17 @@ export function createWooCheckoutActivityRoute(options: {
         if (url.search)
           throw new WooActivityRequestError(400, "invalid_request");
         const event = await readWooActivityRequest(request);
+        if (
+          event.eventType === "CHECKOUT_UPDATED" &&
+          (await options.recoveryUrlBlocked?.(principal))
+        ) {
+          options.logger.info("woocommerce.activity.checkout.skipped", {
+            shopId: principal.shopId,
+            reason: WOO_RECOVERY_URL_BLOCKED,
+          });
+          sendNoStoreJson(response, 202, { status: "accepted" });
+          return true;
+        }
         let published: { duplicate: boolean; jobId: string };
         stage = "publication";
         if (event.eventType === "CHECKOUT_UPDATED") {

@@ -6,6 +6,9 @@ export type ApiConfigurationKey =
   | "messaging.sender"
   | "woocommerce.billing"
   | "woocommerce.billingEnvironment"
+  | "woocommerce.billingProvider"
+  | "woocommerce.recoveryUrlPolicy"
+  | "stripe.billing"
   | "messaging.translation";
 
 export type ApiConfigurationErrorCode =

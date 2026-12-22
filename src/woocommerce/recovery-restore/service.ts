@@ -7,9 +7,11 @@ import {
   type WooRestoreResolveResponseV1,
 } from "@modainteract/moda-interact-shared/woocommerce";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
+import type { WooRestoreBillingPhoneRequest } from "./contract.js";
 import type { ConfirmedWooSentOfferReader } from "./offer-resolver.js";
 
 type Database = Pick<PrismaClient, "$queryRaw">;
+const RESTORABLE_STATUSES = ["DETECTED", "MESSAGE_SENT", "ENGAGED"];
 type ResolvePrincipal = Pick<
   WooInstallationPrincipal,
   "installationId" | "shopId" | "canonicalSiteUrl" | "credentialVersion"
@@ -22,6 +24,7 @@ interface RecoveryRow {
   checkoutToken: string;
   generation: number;
   status: string;
+  initialMessageSent: boolean;
   completedAt: Date | null;
   expiredAt: Date | null;
   lastExternalActivityAt: Date;
@@ -36,6 +39,9 @@ interface RecoveryRow {
   installationStatus: string;
   installationCredentialVersion: number;
   installationRevokedAt: Date | null;
+  initialRecipient?: string | null;
+  latestGeneration?: boolean;
+  cancelledByCheckoutResumption: boolean | null;
 }
 
 export class WooRecoveryRestoreService {
@@ -48,7 +54,14 @@ export class WooRecoveryRestoreService {
   async resolve(
     principal: ResolvePrincipal,
     request: WooRestoreResolveRequestV1,
-  ): Promise<WooRestoreResolveResponseV1 | null> {
+    allowResumedCheckout = false,
+  ): Promise<
+    | (WooRestoreResolveResponseV1 & {
+        initialMessageSent: boolean;
+        checkoutAlreadyResumed?: true;
+      })
+    | null
+  > {
     const recovery = await this.readRecovery(principal, request);
     const now = this.now();
     const lifetimeDays = validateRecoveryLifetimeDays(
@@ -56,7 +69,14 @@ export class WooRecoveryRestoreService {
     );
     if (
       !recovery.id ||
-      !this.isEligible(recovery, principal, request.token, now, lifetimeDays)
+      !this.isEligible(
+        recovery,
+        principal,
+        request.token,
+        now,
+        lifetimeDays,
+        allowResumedCheckout,
+      )
     )
       return null;
 
@@ -90,6 +110,7 @@ export class WooRecoveryRestoreService {
         request.token,
         currentNow,
         currentLifetimeDays,
+        allowResumedCheckout,
       )
     )
       return null;
@@ -107,17 +128,93 @@ export class WooRecoveryRestoreService {
       snapshot: currentSnapshot.data,
       outreachOffer,
     });
-    return response.success ? response.data : null;
+    return response.success
+      ? {
+          ...response.data,
+          initialMessageSent: current.initialMessageSent === true,
+          ...(isResumedCheckout(current)
+            ? { checkoutAlreadyResumed: true as const }
+            : {}),
+        }
+      : null;
+  }
+
+  async resolveBillingPhone(
+    principal: ResolvePrincipal,
+    request: WooRestoreBillingPhoneRequest,
+  ): Promise<string | null> {
+    const recovery = await this.readRecovery(
+      principal,
+      request,
+      request.checkoutKey,
+    );
+    const lifetimeDays = validateRecoveryLifetimeDays(
+      recovery.checkoutRecoveryLifetimeDays,
+    );
+    // The installed plugin sends this key only for a cart it has restored.
+    // Woo's resumption transition cancels automatic outreach for that recovery.
+    if (
+      !recovery.id ||
+      recovery.checkoutToken !== request.checkoutKey ||
+      !(
+        isResumedCheckout(recovery) ||
+        (recovery.latestGeneration === true &&
+          RESTORABLE_STATUSES.includes(recovery.status))
+      ) ||
+      !this.matchesActiveLink(
+        recovery,
+        principal,
+        request.token,
+        this.now(),
+        lifetimeDays,
+      )
+    ) {
+      return null;
+    }
+
+    const recipient = recovery.initialRecipient;
+    if (
+      typeof recipient !== "string" ||
+      !/^\+?[1-9][0-9]{6,14}$/.test(recipient)
+    )
+      return null;
+    return recipient.startsWith("+") ? recipient : `+${recipient}`;
   }
 
   private async readRecovery(
     principal: ResolvePrincipal,
-    request: WooRestoreResolveRequestV1,
+    request: Pick<WooRestoreResolveRequestV1, "recoveryId">,
+    checkoutKey?: string,
   ): Promise<RecoveryRow> {
+    const latestGeneration = Prisma.sql`cr."generation" = (
+      SELECT MAX(latest."generation")
+      FROM "commerce"."CheckoutRecovery" latest
+      WHERE latest."shopId" = cr."shopId" AND latest."checkoutToken" = cr."checkoutToken"
+    )`;
+    const phoneEvidence =
+      checkoutKey === undefined
+        ? Prisma.empty
+        : Prisma.sql`,
+          (${latestGeneration}) AS "latestGeneration",
+          (SELECT attempt."recipient"
+           FROM "commerce"."RecoveryOutreachAttempt" attempt
+           WHERE attempt."checkoutRecoveryId" = cr."id"
+             AND attempt."sequence" = 1 AND attempt."trigger" = 'INITIAL')
+            AS "initialRecipient"`;
     const rows = await this.database.$queryRaw<RecoveryRow[]>(Prisma.sql`
       SELECT config."checkoutRecoveryLifetimeDays" AS "checkoutRecoveryLifetimeDays",
         cr."id", cr."shopId", cr."checkoutToken", cr."generation",
         cr."status"::text AS "status", cr."completedAt", cr."expiredAt",
+        cr."messageSentAt" IS NOT NULL AS "initialMessageSent",
+        CASE WHEN cr."status" = 'CANCELLED' THEN (
+          SELECT history."reason" = 'CHECKOUT_RESUMED'
+                 AND history."source" = 'woocommerce.checkout'
+          FROM "commerce"."CheckoutRecoveryStatusHistory" history
+          WHERE history."checkoutRecoveryId" = cr."id"
+            AND history."toStatus" = 'CANCELLED'
+          ORDER BY history."occurredAt" DESC, history."id" DESC
+          LIMIT 1
+        ) ELSE FALSE END AS "cancelledByCheckoutResumption",
         cr."lastExternalActivityAt", cr."checkoutUrl", cr."wooRestoreSnapshot",
         (SELECT conversation."id" FROM "whatsapp"."Conversation" conversation
           WHERE conversation."checkoutRecoveryId" = cr."id" LIMIT 1) AS "conversationId",
@@ -125,17 +222,13 @@ export class WooRecoveryRestoreService {
         s."platform"::text AS "shopPlatform", s."shopifyShopId",
         i."canonicalSiteUrl" AS "installationCanonicalSiteUrl",
         i."status"::text AS "installationStatus", i."credentialVersion" AS "installationCredentialVersion",
-        i."revokedAt" AS "installationRevokedAt"
+        i."revokedAt" AS "installationRevokedAt"${phoneEvidence}
       FROM (VALUES (1)) AS request_context("singleton")
       LEFT JOIN "public"."BackgroundRuntimeConfig" config ON config."id" = 'default'
       LEFT JOIN "commerce"."CheckoutRecovery" cr
         ON cr."id" = ${request.recoveryId}
         AND cr."shopId" = ${principal.shopId}
-        AND cr."generation" = (
-          SELECT MAX(latest."generation")
-          FROM "commerce"."CheckoutRecovery" latest
-          WHERE latest."shopId" = cr."shopId" AND latest."checkoutToken" = cr."checkoutToken"
-        )
+        AND ${checkoutKey === undefined ? latestGeneration : Prisma.sql`cr."checkoutToken" = ${checkoutKey}`}
       LEFT JOIN "commerce"."Shop" s ON s."id" = cr."shopId"
       LEFT JOIN "woocommerce"."WooCommerceInstallation" i
         ON i."shopId" = s."id" AND i."id" = ${principal.installationId}
@@ -155,13 +248,24 @@ export class WooRecoveryRestoreService {
     token: string,
     now: Date,
     lifetimeDays: number,
+    allowResumedCheckout: boolean,
+  ): boolean {
+    return (
+      (RESTORABLE_STATUSES.includes(recovery.status) ||
+        (allowResumedCheckout && isResumedCheckout(recovery))) &&
+      this.matchesActiveLink(recovery, principal, token, now, lifetimeDays)
+    );
+  }
+
+  private matchesActiveLink(
+    recovery: RecoveryRow,
+    principal: ResolvePrincipal,
+    token: string,
+    now: Date,
+    lifetimeDays: number,
   ): boolean {
     return (
       recovery.shopId === principal.shopId &&
-      recovery.status !== "COMPLETED" &&
-      recovery.status !== "EXPIRED" &&
-      recovery.status !== "CANCELLED" &&
-      ["DETECTED", "MESSAGE_SENT", "ENGAGED"].includes(recovery.status) &&
       recovery.completedAt === null &&
       recovery.expiredAt === null &&
       isWithinRecoveryLifetime(
@@ -185,6 +289,13 @@ export class WooRecoveryRestoreService {
       )
     );
   }
+}
+
+function isResumedCheckout(recovery: RecoveryRow): boolean {
+  return (
+    recovery.status === "CANCELLED" &&
+    recovery.cancelledByCheckoutResumption === true
+  );
 }
 
 function validateRecoveryLifetimeDays(value: number | null): number {

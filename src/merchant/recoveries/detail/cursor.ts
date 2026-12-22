@@ -7,7 +7,7 @@ export class InvalidRecoveryDetailRequest extends Error {
   }
 }
 
-export type DetailSection = "messages" | "related";
+export type DetailSection = "messages" | "related" | "cycles";
 export type DetailDirection = "first" | "latest" | "next" | "previous";
 export interface DetailBoundary {
   at: Date;

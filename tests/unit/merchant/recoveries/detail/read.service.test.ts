@@ -73,6 +73,8 @@ function database(
     shop?: Record<string, unknown> | null;
     installation?: Record<string, unknown> | null;
     recovery?: Record<string, unknown> | null;
+    phones?: { phone: string; whatsappCanonicalPhone: string | null }[];
+    earlierRows?: unknown[];
   } = {},
 ) {
   const calls: unknown[] = [];
@@ -111,6 +113,7 @@ function database(
     },
     shopHumanMessagingRestriction: { findUnique: async () => null },
     conversationMessage: { findFirst: async () => null },
+    customerPhone: { findMany: async () => override.phones ?? [] },
     recoveryOutreachAttempt: {
       findMany: async (arg: unknown) => {
         calls.push(arg);
@@ -118,6 +121,10 @@ function database(
       },
     },
     checkoutRecovery: {
+      findMany: async (arg: unknown) => {
+        calls.push(arg);
+        return override.earlierRows ?? [];
+      },
       findFirst: async (arg: unknown) => {
         calls.push(arg);
         if ((arg as { where?: { generation?: unknown } }).where?.generation)
@@ -137,6 +144,39 @@ function database(
   };
   return { service: new MerchantRecoveryDetailService(db as never), calls };
 }
+
+test("opted-in summaries prefer the recovery recipient over the current customer phone", async () => {
+  const { service } = database({
+    phones: [
+      { phone: "+447700900002", whatsappCanonicalPhone: "447700900002" },
+    ],
+  });
+  const result = await service.summary(principal, "rec_1", false, true);
+  assert.equal(result?.customer?.phone, "+447700900001");
+});
+
+test("a recovery without outreach gets a captured phone only when the customer has one active number", async () => {
+  const unsent = { ...recovery, outreachAttempts: [] };
+  const phone = {
+    phone: "+447700900002",
+    whatsappCanonicalPhone: "447700900002",
+  };
+  const unique = database({ recovery: unsent, phones: [phone] });
+  const ambiguous = database({
+    recovery: unsent,
+    phones: [phone, { phone: "+447700900003", whatsappCanonicalPhone: null }],
+  });
+  assert.equal(
+    (await unique.service.summary(principal, "rec_1", false, true))?.customer
+      ?.phone,
+    phone.phone,
+  );
+  assert.equal(
+    (await ambiguous.service.summary(principal, "rec_1", false, true))?.customer
+      ?.phone,
+    null,
+  );
+});
 
 test("summary reads existing recovery only through same-shop predicate and repeatable-read", async () => {
   const { service, calls } = database();
@@ -168,10 +208,31 @@ test("summary reads existing recovery only through same-shop predicate and repea
   assert.equal(result?.basket.items[0]?.imageUrl, null);
   assert.deepEqual(calls[0], { isolationLevel: "RepeatableRead" });
   assert.deepEqual((calls[1] as { where: unknown }).where, {
-    ...merchantVisibleWooRecovery,
+    OR: [merchantVisibleWooRecovery, merchantCheckoutHistory],
     id: "rec_1",
     shopId: "shop_1",
   });
+});
+
+test("only opted-in installations get the reference for a local lookup when the email is missing", async () => {
+  const { service } = database({
+    recovery: { ...recovery, customer: { ...recovery.customer, email: null } },
+  });
+  assert.equal(
+    (await service.summary(principal, "rec_1"))?.nativeCheckoutKey,
+    undefined,
+  );
+  assert.equal(
+    (await service.summary(principal, "rec_1", false, false, true))
+      ?.nativeCheckoutKey,
+    recovery.checkoutToken,
+  );
+  const saved = database();
+  assert.equal(
+    (await saved.service.summary(principal, "rec_1", false, false, true))
+      ?.nativeCheckoutKey,
+    undefined,
+  );
 });
 
 test("missing and foreign resources return identical null; no customer email guessing", async () => {
@@ -293,7 +354,7 @@ test("delivery uses the same owner scope and repeatable read; missing/foreign ne
   assert.equal(result?.initial.additionalAttemptsRemaining, null);
   assert.deepEqual(calls[0], { isolationLevel: "RepeatableRead" });
   assert.deepEqual((calls[1] as { where: unknown }).where, {
-    ...merchantVisibleWooRecovery,
+    OR: [merchantVisibleWooRecovery, merchantCheckoutHistory],
     id: "rec_1",
     shopId: "shop_1",
   });
@@ -314,4 +375,31 @@ test("delivery uses the same owner scope and repeatable read; missing/foreign ne
     RecoveryDetailIntegrityError,
   );
 });
-import { merchantVisibleWooRecovery } from "../../../../../src/merchant/recoveries/merchant-visibility.js";
+import {
+  merchantCheckoutHistory,
+  merchantVisibleWooRecovery,
+} from "../../../../../src/merchant/recoveries/merchant-visibility.js";
+
+test("earlier cycle history is scoped to the exact shop and checkout and keeps its own basket", async () => {
+  const { service, calls } = database({
+    recovery: { ...recovery, generation: 2 },
+    earlierRows: [{
+      ...recovery,
+      id: "rec_previous",
+      status: "CANCELLED",
+      statusHistory: [{ reason: "CHECKOUT_RESUMED" }],
+    }],
+  });
+  const result = await service.related(principal, "rec_1", new URLSearchParams(), true);
+  assert.deepEqual((calls[2] as { where: unknown }).where, {
+    shopId: principal.shopId,
+    id: { not: "rec_1" },
+    OR: [merchantVisibleWooRecovery, merchantCheckoutHistory],
+    checkoutToken: recovery.checkoutToken,
+    generation: { lt: 2 },
+  });
+  assert.equal(result?.items[0]?.cycle, 1);
+  assert.equal(result?.items[0]?.basket?.items[0]?.title, "Shirt");
+  assert.equal(result?.items[0]?.cancellationReason, "CHECKOUT_RESUMED");
+  assert.equal(Object.hasOwn(result?.items[0] ?? {}, "checkoutToken"), false);
+});

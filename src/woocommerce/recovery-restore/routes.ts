@@ -5,7 +5,10 @@ import { WooUnauthenticatedError } from "../../auth/woo-installation/authenticat
 import { sendNoStoreJson } from "../../http/response.js";
 import type { ApiRouteHandler } from "../../http/route-handler.js";
 import {
+  readWooRestoreBillingPhoneRequest,
   readWooRestoreResolveRequest,
+  WOO_RESTORE_BILLING_PHONE_PATH,
+  WOO_RESTORE_BILLING_PHONE_VERSION,
   WOO_RESTORE_RESOLVE_PATH,
   WooRestoreResolveRequestError,
 } from "./contract.js";
@@ -13,7 +16,7 @@ import type { WooRecoveryRestoreService } from "./service.js";
 
 export function createWooRecoveryRestoreRoute(options: {
   authenticator: Pick<WooInstallationAuthenticator, "authenticate">;
-  service: Pick<WooRecoveryRestoreService, "resolve">;
+  service: Pick<WooRecoveryRestoreService, "resolve" | "resolveBillingPhone">;
   logger: StructuredLogger;
 }): ApiRouteHandler {
   return {
@@ -22,8 +25,10 @@ export function createWooRecoveryRestoreRoute(options: {
       response: ServerResponse,
     ): Promise<boolean> {
       const url = new URL(request.url ?? "/", "http://localhost");
+      const billingPhoneRequest =
+        url.pathname === WOO_RESTORE_BILLING_PHONE_PATH;
       if (
-        url.pathname !== WOO_RESTORE_RESOLVE_PATH ||
+        (!billingPhoneRequest && url.pathname !== WOO_RESTORE_RESOLVE_PATH) ||
         request.method !== "POST"
       )
         return false;
@@ -31,9 +36,34 @@ export function createWooRecoveryRestoreRoute(options: {
       try {
         const principal = await options.authenticator.authenticate(request);
         if (url.search) throw new WooRestoreResolveRequestError();
+        if (billingPhoneRequest) {
+          const payload = await readWooRestoreBillingPhoneRequest(request);
+          const phone = await options.service.resolveBillingPhone(
+            principal,
+            payload,
+          );
+          options.logger.info("woocommerce.recovery_restore.billing_phone", {
+            shopId: principal.shopId,
+            outcome: phone ? "available" : "unavailable",
+          });
+          if (phone) {
+            sendNoStoreJson(response, 200, {
+              schemaVersion: WOO_RESTORE_BILLING_PHONE_VERSION,
+              billingPhone: phone,
+            });
+          } else {
+            sendNoStoreJson(response, 404, { error: "restore_unavailable" });
+          }
+          return true;
+        }
         const payload = await readWooRestoreResolveRequest(request);
         submittedToken = payload.token;
-        const result = await options.service.resolve(principal, payload);
+        // A replay-capable client checks Woo's orders before rebuilding the basket.
+        const result = await options.service.resolve(
+          principal,
+          payload,
+          request.headers["x-moda-allow-resumed-restore"] === "1",
+        );
         if (!result) {
           options.logger.info("woocommerce.recovery_restore.resolve.denied", {
             shopId: principal.shopId,
@@ -47,13 +77,29 @@ export function createWooRecoveryRestoreRoute(options: {
           shopId: principal.shopId,
           recoveryId: payload.recoveryId,
           outcome: "eligible",
+          checkoutAlreadyResumed: result.checkoutAlreadyResumed === true,
         });
-        sendNoStoreJson(response, 200, result);
+        const { initialMessageSent, checkoutAlreadyResumed, ...restore } =
+          result;
+        response.setHeader(
+          "x-moda-recovery-message-sent",
+          initialMessageSent ? "1" : "0",
+        );
+        if (checkoutAlreadyResumed === true) {
+          response.setHeader("x-moda-recovery-already-resumed", "1");
+        }
+        sendNoStoreJson(response, 200, restore);
       } catch (error) {
         if (error instanceof WooUnauthenticatedError) {
           sendNoStoreJson(response, 401, { error: "unauthorized" });
         } else if (error instanceof WooRestoreResolveRequestError) {
           sendNoStoreJson(response, 400, { error: "invalid_request" });
+        } else if (billingPhoneRequest) {
+          options.logger.error(
+            "woocommerce.recovery_restore.billing_phone.unavailable",
+            { reason: "dependency_unavailable" },
+          );
+          sendNoStoreJson(response, 503, { error: "restore_unavailable" });
         } else {
           options.logger.error(
             "woocommerce.recovery_restore.resolve.unavailable",

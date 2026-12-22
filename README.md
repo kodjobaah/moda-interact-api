@@ -119,3 +119,23 @@ typecheck`, `npm run lint`, `npm run build`.
 All platform settings and provider credentials use the same deployment key map, `MODA_ENCRYPTION_KEYS_JSON`, and writer selector, `MODA_ENCRYPTION_ACTIVE_KEY_ID`. Before rollout, merge existing wrapping and commerce maps without changing key IDs or key material; stop if one ID refers to different keys. Keep historical keys until no stored records reference them. Stored ciphertext, authenticated data, and key IDs do not change during this naming migration. Configure each environment separately.
 
 The API resolves this map on protected operations and no longer reads encryption keys from `commerce.connectionKeys`. It does not consume or return the Commerce command HMAC signing key. Old encryption variable names are not fallback sources.
+
+## Stripe billing for WooCommerce merchants
+
+Configure Stripe in **Moda Interact Admin → System Controls → Platform Configuration** as a SUPER_ADMIN on the intended deployment.
+
+1. Open **Stripe billing credentials** and save the secret API key, webhook signing secret and subscription product ID from the same Stripe account and mode. Admin seals this record and records changes in configuration history. The API creates monthly Prices from the Moda Interact catalogue.
+2. Open **WooCommerce billing provider** and select `stripe` for new billing. The default provider is `woocommerce`. Existing paid subscriptions keep their original provider.
+
+Admin and the API use the same `DEPLOYMENT_ENVIRONMENT_NAME` and deployment encryption keyring to access this record. The API reads the current settings for each billing command and signed webhook, so credential rotation through Admin takes effect without restarting the API.
+
+Register `POST /v1/billing/webhooks/stripe` on the public API hostname with Stripe event API version `2024-06-20`. Subscribe to:
+
+- `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`
+- `invoice.paid`, `invoice.payment_failed`, `invoice.voided`
+- `customer.subscription.updated`, `customer.subscription.pending_update_applied`, `customer.subscription.deleted`
+- `charge.refunded`
+
+Deploy Admin, the API, billing worker and updated WooCommerce connector before enabling Stripe. Use a Stripe test product and webhook to verify a subscription, a plan change that needs payment, a cancellation, and a credit pack. Verify that replaying a paid event leaves available credits unchanged. Keep the Stripe credentials configured in Admin while any Stripe subscriptions are still active.
+
+Plan changes use Stripe's prorations and apply after any required payment is complete. Cancellation takes effect at the end of the paid term. For a Stripe credit-pack refund, create and approve the existing Moda Interact credit hold before issuing the refund in Stripe. The refund webhook settles the held purchase.

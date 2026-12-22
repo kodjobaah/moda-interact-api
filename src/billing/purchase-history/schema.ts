@@ -107,6 +107,8 @@ function purchase(value: unknown): boolean {
     "completedRefund",
     "originalProviderPurchase",
   ];
+  const provider = record(value)?.paymentProvider;
+  if (provider === "STRIPE") fields.push("paymentProvider");
   if (!exact(value, fields)) return false;
   const obj = record(value)!;
   return (

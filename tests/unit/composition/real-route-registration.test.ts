@@ -99,6 +99,7 @@ const protectedRoutes: ReadonlyArray<readonly [method: string, path: string]> =
     ],
     ["POST", "/v1/woocommerce/customer-recovery-selection"],
     ["POST", "/v1/woocommerce/recovery-restore/resolve"],
+    ["POST", "/v1/woocommerce/recovery-restore/billing-phone"],
     ["POST", "/v1/woocommerce/read-authorizations"],
     ["GET", "/v1/woocommerce/read-authorization"],
     ["DELETE", "/v1/woocommerce/read-authorization"],
