@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import type { PurchaseHistoryRow, RefundSummary } from "./contract.js";
 import { PurchaseHistoryError } from "./contract.js";
+import { isStripeCheckoutId } from "../stripe/client.js";
 
 export const purchaseHistorySelect = {
   id: true,
@@ -122,6 +123,9 @@ export function projectPurchase(
 
   return {
     id: purchase.id,
+    ...(isStripeCheckoutId(purchase.providerReference)
+      ? { paymentProvider: "STRIPE" }
+      : {}),
     status: purchase.status,
     createdAt: purchase.createdAt.toISOString(),
     activatedAt: purchase.activatedAt?.toISOString() ?? null,
