@@ -12,6 +12,7 @@ export interface RuntimeConfig {
   host: "0.0.0.0";
   port: number;
   environment: string;
+  deploymentEnvironment?: string;
   readinessTimeoutMs: number;
   woocommerceConnectionMode: "public" | "local-development";
   wooBilling: WooBillingTarget | null;
@@ -55,6 +56,8 @@ export function loadRuntimeConfig(
   }
 
   const environmentName = environment.NODE_ENV?.trim() || "development";
+  const deploymentEnvironment =
+    environment.DEPLOYMENT_ENVIRONMENT_NAME?.trim().toLowerCase();
   const connectionMode =
     environment.MODA_WOOCOMMERCE_CONNECTION_MODE?.trim() || "public";
   if (connectionMode !== "public" && connectionMode !== "local-development") {
@@ -82,6 +85,7 @@ export function loadRuntimeConfig(
     host: "0.0.0.0",
     port,
     environment: environmentName,
+    ...(deploymentEnvironment ? { deploymentEnvironment } : {}),
     readinessTimeoutMs: READINESS_TIMEOUT_MS,
     woocommerceConnectionMode: connectionMode,
     wooBilling,

@@ -7,6 +7,7 @@ import {
 import type { RecoveryCreditPurchaseCommandResponse } from "./recovery-credit-purchase-command.service.js";
 import { RecoveryCreditPurchaseCommandError } from "./recovery-credit-command-error.js";
 import { WooBillingProviderError } from "../../woocommerce/billing/woo-billing-client.js";
+import { STRIPE_CHECKOUT_ORIGIN } from "../stripe/client.js";
 import {
   wooBillingTarget,
   type WooBillingConfig,
@@ -29,10 +30,15 @@ export class RecoveryCreditOutcomePersistence {
     private readonly confirmationOrigin = new URL(
       wooBillingTarget(providerEnvironment).baseUrl,
     ).origin,
+    private readonly validateChargeId = (id: string) => UUID_PATTERN.test(id),
   ) {}
 
   validateChargeResponse(value: unknown): ChargeEvidence {
-    return validateChargeResponse(value, this.confirmationOrigin);
+    return validateChargeResponse(
+      value,
+      this.confirmationOrigin,
+      this.validateChargeId,
+    );
   }
 
   async failProviderOperation(
@@ -267,6 +273,7 @@ function providerOutcomeError(
 function validateChargeResponse(
   value: unknown,
   confirmationOrigin: string,
+  validateChargeId: (id: string) => boolean,
 ): { id: string; confirmationUrl: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new WooBillingProviderError(
@@ -276,7 +283,7 @@ function validateChargeResponse(
   }
   const response = value as Record<string, unknown>;
   const id = typeof response.id === "string" ? response.id.trim() : "";
-  if (!UUID_PATTERN.test(id)) {
+  if (!validateChargeId(id)) {
     throw new WooBillingProviderError(
       "OUTCOME_UNKNOWN",
       "PROVIDER_RESPONSE_INVALID",
@@ -306,7 +313,7 @@ function validateChargeResponse(
     confirmationUrl.origin !== confirmationOrigin ||
     confirmationUrl.username ||
     confirmationUrl.password ||
-    confirmationUrl.hash
+    (confirmationUrl.hash && confirmationUrl.origin !== STRIPE_CHECKOUT_ORIGIN)
   )
     throw new WooBillingProviderError(
       "OUTCOME_UNKNOWN",

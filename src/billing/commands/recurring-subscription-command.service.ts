@@ -6,6 +6,7 @@ import {
   type WooSubscriptionRequest,
 } from "../../woocommerce/billing/woo-billing-client.js";
 import type { WooBillingConfig } from "../../woocommerce/billing/woo-billing-config.js";
+import type { BillingOperation } from "@prisma/client";
 import {
   createWooReturnUrl,
   formatUsdMinorUnits,
@@ -26,13 +27,31 @@ export { RecurringBillingCommandError } from "./recurring-command-error.js";
 export type { RecurringCommandResponse } from "./recurring-outcome.js";
 
 type BillingDatabase = Pick<PrismaClient, "$transaction">;
-type ProviderClient = Pick<
-  WooBillingClient,
-  "createSubscription" | "switchSubscription" | "cancelSubscription"
->;
+type ProviderClient = {
+  createSubscription(
+    body: WooSubscriptionRequest,
+    operation: BillingOperation,
+  ): Promise<unknown>;
+  switchSubscription(
+    reference: string,
+    body: WooSubscriptionRequest,
+    operation: BillingOperation,
+  ): Promise<unknown>;
+  cancelSubscription(
+    reference: string,
+    operation: BillingOperation,
+  ): Promise<void>;
+};
 type ConfiguredProvider = ProviderClient &
-  Partial<Pick<WooBillingClient, "environment" | "confirmationOrigin">>;
-type ProviderSource = ConfiguredProvider | (() => Promise<ConfiguredProvider>);
+  Partial<Pick<WooBillingClient, "environment" | "confirmationOrigin">> & {
+    switchConfirmationOrigin?: string;
+  };
+type ProviderSource =
+  | ConfiguredProvider
+  | ((
+      principal: WooInstallationPrincipal,
+      kind: RecurringOperationKind,
+    ) => Promise<ConfiguredProvider>);
 
 export class RecurringSubscriptionCommandService {
   private readonly intentPersistence: RecurringIntentPersistence;
@@ -93,7 +112,7 @@ export class RecurringSubscriptionCommandService {
     try {
       provider =
         typeof this.provider === "function"
-          ? await this.provider()
+          ? await this.provider(principal, kind)
           : this.provider;
       const selectedEnvironment =
         provider.environment ?? this.providerEnvironment;
@@ -113,7 +132,9 @@ export class RecurringSubscriptionCommandService {
     const outcomePersistence = new RecurringOutcomePersistence(
       this.database,
       environment,
-      provider.confirmationOrigin,
+      kind === "PLAN_SWITCH"
+        ? (provider.switchConfirmationOrigin ?? provider.confirmationOrigin)
+        : provider.confirmationOrigin,
     );
     const intent = await this.intentPersistence.persistIntent(
       principal,
@@ -126,7 +147,10 @@ export class RecurringSubscriptionCommandService {
 
     if (kind === "CANCEL") {
       try {
-        await provider.cancelSubscription(intent.operation.providerReference!);
+        await provider.cancelSubscription(
+          intent.operation.providerReference!,
+          intent.operation,
+        );
       } catch (error) {
         return outcomePersistence.failProviderOperation(
           intent.operation.id,
@@ -150,15 +174,19 @@ export class RecurringSubscriptionCommandService {
       };
       const response =
         kind === "SUBSCRIPTION_CREATE"
-          ? await provider.createSubscription(body)
+          ? await provider.createSubscription(body, intent.operation)
           : await provider.switchSubscription(
               intent.operation.providerReference!,
               body,
+              intent.operation,
             );
       evidence = outcomePersistence.validateSubscriptionEvidence(
         response,
         kind,
         intent.operation.providerReference,
+        kind === "PLAN_SWITCH" && provider.switchConfirmationOrigin
+          ? body.return_url
+          : undefined,
       );
     } catch (error) {
       return outcomePersistence.failProviderOperation(

@@ -32,13 +32,25 @@ const principal = {
   credentialVersion: 1,
 };
 
+type RestoreRouteOptions = Parameters<typeof createWooRecoveryRestoreRoute>[0];
+
 async function exercise(
-  options: Parameters<typeof createWooRecoveryRestoreRoute>[0],
+  options: Omit<RestoreRouteOptions, "service"> & {
+    service: Pick<RestoreRouteOptions["service"], "resolve">;
+  },
   body: string,
   suffix = "",
   headers: Record<string, string> = { "content-type": "application/json" },
 ) {
-  const route = createWooRecoveryRestoreRoute(options);
+  const route = createWooRecoveryRestoreRoute({
+    ...options,
+    service: {
+      ...options.service,
+      async resolveBillingPhone() {
+        throw new Error("Unexpected billing phone resolution");
+      },
+    },
+  });
   const server = createServer((request, response) => {
     void route.handle(request, response).then((handled) => {
       if (!handled) {

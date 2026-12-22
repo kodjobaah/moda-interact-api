@@ -23,6 +23,7 @@ import {
   parseWooBillingSandboxBaseUrl,
   type WooBillingTarget,
 } from "../woocommerce/billing/woo-billing-config.js";
+import type { StripeBillingConfig } from "../billing/stripe/client.js";
 import {
   assertApiDeploymentEnvironment,
   readApiPlatformConfiguration,
@@ -55,6 +56,8 @@ export interface ApiPlatformConfigurationReader {
   requireGoogleTranslationKey(): Promise<string>;
   requireWooBillingCredentials(): Promise<WooBillingCredentials>;
   readWooBillingEnvironment(): Promise<WooBillingEnvironmentPolicy | null>;
+  readWooBillingProvider(): Promise<"woocommerce" | "stripe">;
+  requireStripeBillingConfiguration(): Promise<StripeBillingConfig>;
   readMerchantKnowledgeUploadPolicy(): Promise<MerchantKnowledgeUploadPolicy>;
   /** Purpose-scoped server-only access to both R2 credentials and policy. */
   requireMerchantKnowledgeR2Configuration(): Promise<MerchantKnowledgeR2Configuration>;
@@ -169,6 +172,52 @@ export function createApiPlatformConfigurationService(
       return Object.freeze({
         apiKey: value.apiKey as string,
         apiSecret: value.apiSecret as string,
+      });
+    },
+    async readWooBillingProvider(): Promise<"woocommerce" | "stripe"> {
+      const key = "woocommerce.billingProvider";
+      try {
+        const { value } = await readApiPlatformConfiguration(
+          deps.database,
+          deps.environment,
+          key,
+        );
+        if (
+          !isClosedObject(value, ["provider"]) ||
+          (value.provider !== "woocommerce" && value.provider !== "stripe")
+        )
+          configurationError(key, "INVALID_VALUE");
+        return value.provider;
+      } catch (error) {
+        if (
+          error instanceof ApiPlatformConfigurationError &&
+          error.code === "MISSING"
+        )
+          return "woocommerce";
+        throw error;
+      }
+    },
+    async requireStripeBillingConfiguration(): Promise<StripeBillingConfig> {
+      const key = "stripe.billing";
+      const value = await readSecret(key);
+      if (
+        !isClosedObject(value, [
+          "secretKey",
+          "webhookSecret",
+          "subscriptionProductId",
+        ]) ||
+        !requiredSecret(value.secretKey, 1, 4096) ||
+        !/^[sr]k_(test|live)_[A-Za-z0-9_-]+$/.test(value.secretKey) ||
+        !requiredSecret(value.webhookSecret, 1, 4096) ||
+        !/^whsec_[A-Za-z0-9_-]+$/.test(value.webhookSecret) ||
+        !requiredSecret(value.subscriptionProductId, 1, 255) ||
+        !/^prod_[A-Za-z0-9_-]{1,250}$/.test(value.subscriptionProductId)
+      )
+        configurationError(key, "INVALID_VALUE");
+      return Object.freeze({
+        secretKey: value.secretKey,
+        webhookSecret: value.webhookSecret,
+        subscriptionProductId: value.subscriptionProductId,
       });
     },
     async readMerchantKnowledgeUploadPolicy(): Promise<MerchantKnowledgeUploadPolicy> {
