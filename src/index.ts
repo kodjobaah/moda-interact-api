@@ -24,7 +24,7 @@ async function main(): Promise<void> {
     const authenticator = new WooInstallationAuthenticator(database.prisma);
     const platformConfiguration = createApiPlatformConfigurationReader({
       prisma: database.prisma,
-      environment: config.environment,
+      environment: config.deploymentEnvironment ?? config.environment,
       logger,
     });
     const supportTranslations = new MerchantSupportTranslationDispatcher(
