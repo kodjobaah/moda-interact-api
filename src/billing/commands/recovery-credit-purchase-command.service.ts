@@ -1,4 +1,4 @@
-import { type PrismaClient } from "@prisma/client";
+import { type BillingOperation, type PrismaClient } from "@prisma/client";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
 import {
   WooBillingClient,
@@ -28,10 +28,19 @@ import { RecoveryCreditPurchaseCommandError } from "./recovery-credit-command-er
 export { RecoveryCreditPurchaseCommandError } from "./recovery-credit-command-error.js";
 
 type BillingDatabase = Pick<PrismaClient, "$transaction">;
-type ProviderClient = Pick<WooBillingClient, "createCharge">;
+type ProviderClient = {
+  createCharge(
+    body: WooChargeRequest,
+    operation: BillingOperation,
+  ): Promise<unknown>;
+};
 type ConfiguredProvider = ProviderClient &
-  Partial<Pick<WooBillingClient, "environment" | "confirmationOrigin">>;
-type ProviderSource = ConfiguredProvider | (() => Promise<ConfiguredProvider>);
+  Partial<Pick<WooBillingClient, "environment" | "confirmationOrigin">> & {
+    validateChargeId?: (id: string) => boolean;
+  };
+type ProviderSource =
+  | ConfiguredProvider
+  | ((principal: WooInstallationPrincipal) => Promise<ConfiguredProvider>);
 
 export class RecoveryCreditPurchaseCommandService {
   constructor(
@@ -54,7 +63,7 @@ export class RecoveryCreditPurchaseCommandService {
     try {
       provider =
         typeof this.provider === "function"
-          ? await this.provider()
+          ? await this.provider(principal)
           : this.provider;
       const selectedEnvironment =
         provider.environment ?? this.providerEnvironment;
@@ -76,6 +85,7 @@ export class RecoveryCreditPurchaseCommandService {
       this.database,
       environment,
       provider.confirmationOrigin,
+      provider.validateChargeId,
     );
     const intent = await this.intentPersistence.persistIntent(
       principal,
@@ -93,7 +103,7 @@ export class RecoveryCreditPurchaseCommandService {
         return_url: createWooReturnUrl(intent.canonicalSiteUrl, operation.id),
       };
       evidence = outcomePersistence.validateChargeResponse(
-        await provider.createCharge(body),
+        await provider.createCharge(body, operation),
       );
     } catch (error) {
       const outcome = await outcomePersistence.failProviderOperation(

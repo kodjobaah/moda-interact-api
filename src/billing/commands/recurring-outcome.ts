@@ -11,6 +11,7 @@ import {
   type WooBillingConfig,
 } from "../../woocommerce/billing/woo-billing-config.js";
 import { RecurringBillingCommandError } from "./recurring-command-error.js";
+import { STRIPE_CHECKOUT_ORIGIN } from "../stripe/client.js";
 import {
   containsControlCharacters,
   type RecurringOperationKind,
@@ -51,10 +52,12 @@ export class RecurringOutcomePersistence {
     response: unknown,
     kind: RecurringOperationKind,
     expectedProviderReference: string | null,
+    approvedReturnUrl?: string,
   ): SubscriptionEvidence {
     const evidence = validateSubscriptionResponse(
       response,
       this.confirmationOrigin,
+      approvedReturnUrl,
     );
     if (kind === "PLAN_SWITCH" && evidence.id !== expectedProviderReference) {
       throw new WooBillingProviderError(
@@ -335,6 +338,7 @@ function publicOperationKind(
 function validateSubscriptionResponse(
   value: unknown,
   confirmationOrigin: string,
+  approvedReturnUrl?: string,
 ): { id: string; confirmationUrl: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new WooBillingProviderError(
@@ -375,10 +379,11 @@ function validateSubscriptionResponse(
   }
   if (
     confirmationUrl.protocol !== "https:" ||
-    confirmationUrl.origin !== confirmationOrigin ||
+    (confirmationUrl.origin !== confirmationOrigin &&
+      confirmationUrl.href !== approvedReturnUrl) ||
     confirmationUrl.username ||
     confirmationUrl.password ||
-    confirmationUrl.hash
+    (confirmationUrl.hash && confirmationUrl.origin !== STRIPE_CHECKOUT_ORIGIN)
   )
     throw new WooBillingProviderError(
       "OUTCOME_UNKNOWN",
