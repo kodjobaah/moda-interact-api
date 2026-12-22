@@ -52,7 +52,7 @@ async function exercise(
     ...options,
     service: {
       async resolveBillingPhone() {
-        return null;
+        throw new Error("Unexpected billing phone resolution");
       },
       ...options.service,
     },
