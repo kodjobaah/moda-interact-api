@@ -1,5 +1,6 @@
 import { createLogger } from "@modainteract/moda-interact-shared/logging";
 import { WooInstallationAuthenticator } from "./auth/woo-installation/authenticator.js";
+import { createPublicPricingRoute } from "./billing/public-pricing/routes.js";
 import { createBillingRoutes } from "./composition/billing.js";
 import { createMerchantRoutes } from "./composition/merchant.js";
 import { composeApiRoutes } from "./composition/routes.js";
@@ -66,6 +67,7 @@ async function main(): Promise<void> {
       wooShopBrand: woo.shopBrand,
       wooRecoverySelection: woo.recoverySelection,
       wooRecoveryRestore: woo.recoveryRestore,
+      publicPricing: createPublicPricingRoute(database.prisma, logger),
       merchant,
       billing,
       wooInstallation: woo.installation,
