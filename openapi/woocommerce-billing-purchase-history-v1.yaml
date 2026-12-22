@@ -156,6 +156,10 @@ components:
         ]
       properties:
         id: { type: string, minLength: 1, maxLength: 128 }
+        paymentProvider:
+          type: string
+          enum: [STRIPE]
+          description: When present, direct the merchant to Moda Interact support for a refund.
         status:
           {
             type: string,
