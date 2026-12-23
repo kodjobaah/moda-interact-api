@@ -7,6 +7,13 @@ import { PromotionDomainError } from "./contract.js";
 export type PromotionTransaction = Prisma.TransactionClient;
 export type PromotionDatabase = Pick<PrismaClient, "$transaction">;
 
+export function promotionGrantExpiry(grant: {
+  campaign: { expiresAt: Date };
+  billingPeriod?: { periodEnd: Date } | null;
+}): Date {
+  return grant.billingPeriod?.periodEnd ?? grant.campaign.expiresAt;
+}
+
 interface ShopIdentity {
   id: string;
   domain: string;
@@ -143,6 +150,7 @@ export async function readPromotionSelection(
           reservedQuantity: true,
           committedQuantity: true,
           exhaustedAt: true,
+          billingPeriod: { select: { periodEnd: true, status: true } },
           version: true,
           campaign: {
             select: {
@@ -200,6 +208,12 @@ export function promotionRevision(
         grant?.campaign.scope ?? null,
         grant?.campaign.targetPlanId ?? null,
         grant?.campaign.targetShopId ?? null,
+        ...(grant?.billingPeriod
+          ? [
+              grant.billingPeriod.periodEnd.toISOString(),
+              grant.billingPeriod.status,
+            ]
+          : []),
       ]),
     )
     .digest("hex");

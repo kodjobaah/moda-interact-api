@@ -1,3 +1,7 @@
+import {
+  claimablePromotionModes,
+  readFirstPaidPromotionPeriod,
+} from "@modainteract/moda-interact-shared/billing/node";
 import type { Prisma } from "@prisma/client";
 import type { PromotionReadResponse, PromotionPagination } from "./contract.js";
 import { PROMOTION_PAGE_SIZE } from "./contract.js";
@@ -47,7 +51,9 @@ export async function readPromotions(
     options.locale,
     now,
   );
+  const period = await readFirstPaidPromotionPeriod(tx, shopId, now);
   const offersWhere: Prisma.PromotionCampaignWhereInput = {
+    AND: [claimablePromotionModes(period)],
     status: "ACTIVE",
     startsAt: { lte: now },
     expiresAt: { gt: now },
@@ -80,6 +86,7 @@ export async function readPromotions(
             name: true,
             merchantDescription: true,
             quantity: true,
+            eligibilityType: true,
             expiresAt: true,
             translations: {
               where: { locale: { in: [options.locale, "en"] } },
@@ -116,6 +123,7 @@ export async function readPromotions(
             lastSelectedAt: true,
             firstUsedAt: true,
             exhaustedAt: true,
+            billingPeriod: { select: { periodEnd: true } },
             campaign: {
               select: {
                 id: true,
@@ -145,7 +153,15 @@ export async function readPromotions(
     revision: promotionRevision(context, selected),
     offers: campaigns.map((campaign) =>
       promotionOffer(
-        campaign,
+        {
+          ...campaign,
+          expiresAt:
+            campaign.eligibilityType === "FIRST_PAID_BILLING_CYCLE" &&
+            period &&
+            period.periodEnd < campaign.expiresAt
+              ? period.periodEnd
+              : campaign.expiresAt,
+        },
         selected?.promotionalCreditGrant.campaign.id ?? null,
         options.locale,
         selectedState?.locked === true,

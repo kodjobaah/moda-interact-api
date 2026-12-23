@@ -1,3 +1,7 @@
+import {
+  isPromotionTypeEligible,
+  readFirstPaidPromotionPeriod,
+} from "@modainteract/moda-interact-shared/billing/node";
 import { Prisma } from "@prisma/client";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
 import type {
@@ -8,6 +12,7 @@ import type {
 import { PromotionDomainError } from "./contract.js";
 import {
   promotionRevision,
+  promotionGrantExpiry,
   readPromotionSelection,
   requirePromotionMerchant,
   type PromotionDatabase,
@@ -63,7 +68,7 @@ export class MerchantPromotionsService {
             const identicalActive =
               current !== null &&
               currentCampaignId === request.campaignId &&
-              current.promotionalCreditGrant.campaign.expiresAt > now;
+              promotionGrantExpiry(current.promotionalCreditGrant) > now;
             if (revision !== request.expectedRevision && !identicalActive) {
               throw new PromotionDomainError(
                 409,
@@ -75,6 +80,7 @@ export class MerchantPromotionsService {
               select: {
                 id: true,
                 quantity: true,
+                eligibilityType: true,
                 scope: true,
                 startsAt: true,
                 expiresAt: true,
@@ -87,7 +93,11 @@ export class MerchantPromotionsService {
               !campaign ||
               campaign.status !== "ACTIVE" ||
               campaign.startsAt > now ||
-              campaign.expiresAt <= now ||
+              (campaign.expiresAt <= now &&
+                !(
+                  identicalActive &&
+                  current?.promotionalCreditGrant.billingPeriod
+                )) ||
               !isPromotionTargetEligible(
                 campaign,
                 context.shopId,
@@ -119,9 +129,17 @@ export class MerchantPromotionsService {
             }
             if (
               current &&
-              current.promotionalCreditGrant.campaign.expiresAt > now
+              promotionGrantExpiry(current.promotionalCreditGrant) > now
             ) {
               throw new PromotionDomainError(409, "promotion_selection_locked");
+            }
+
+            const period =
+              campaign.eligibilityType === "FIRST_PAID_BILLING_CYCLE"
+                ? await readFirstPaidPromotionPeriod(tx, context.shopId, now)
+                : null;
+            if (!isPromotionTypeEligible(campaign, period)) {
+              throw new PromotionDomainError(422, "promotion_not_eligible");
             }
 
             // The unique (campaignId, shopId) grant key preserves all accumulated
@@ -137,6 +155,7 @@ export class MerchantPromotionsService {
                 campaignId: campaign.id,
                 shopId: context.shopId,
                 quantity: campaign.quantity,
+                ...(period ? { billingPeriodId: period.id } : {}),
               },
               update: {},
             });

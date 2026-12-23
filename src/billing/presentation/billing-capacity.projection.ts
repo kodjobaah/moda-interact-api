@@ -118,6 +118,7 @@ export function projectPromotion(
       quantity: number;
       committedQuantity: number;
       reservedQuantity: number;
+      billingPeriod?: { periodEnd: Date; status: string } | null;
       campaign: {
         scope: string;
         targetPlanId: string | null;
@@ -154,7 +155,8 @@ export function projectPromotion(
     !matchesTarget ||
     campaign.status !== PromotionCampaignStatus.ACTIVE ||
     campaign.startsAt > now ||
-    campaign.expiresAt <= now ||
+    (grant.billingPeriod?.periodEnd ?? campaign.expiresAt) <= now ||
+    (grant.billingPeriod && grant.billingPeriod.status !== "OPEN") ||
     !isNonNegativeInteger(grant.quantity) ||
     !isNonNegativeInteger(grant.committedQuantity) ||
     !isNonNegativeInteger(grant.reservedQuantity) ||
