@@ -6,7 +6,39 @@ import { parsePresentationLocale } from "../presentation/plan-catalogue-read.ser
 import {
   isPublicPricingLocale,
   readPublicPricingCatalogue,
+  readPublicPromotionCatalogue,
 } from "./catalogue.js";
+
+type PublicCatalogueRoute = {
+  read: (
+    database: Pick<PrismaClient, "$transaction">,
+    locale: string,
+  ) => Promise<unknown>;
+  error: string;
+  event: string;
+  cacheControl: string;
+};
+
+const publicCatalogues = new Map<string, PublicCatalogueRoute>([
+  [
+    "/v1/public/pricing",
+    {
+      read: readPublicPricingCatalogue,
+      error: "pricing_unavailable",
+      event: "billing.public_pricing.unavailable",
+      cacheControl: "public, max-age=60",
+    },
+  ],
+  [
+    "/v1/public/promotions",
+    {
+      read: readPublicPromotionCatalogue,
+      error: "promotions_unavailable",
+      event: "billing.public_promotions.unavailable",
+      cacheControl: "no-store",
+    },
+  ],
+]);
 
 export function createPublicPricingRoute(
   database: Pick<PrismaClient, "$transaction">,
@@ -15,7 +47,8 @@ export function createPublicPricingRoute(
   return {
     async handle(request, response) {
       const url = new URL(request.url ?? "/", "http://localhost");
-      if (request.method !== "GET" || url.pathname !== "/v1/public/pricing") {
+      const route = publicCatalogues.get(url.pathname);
+      if (request.method !== "GET" || !route) {
         return false;
       }
 
@@ -34,21 +67,21 @@ export function createPublicPricingRoute(
       }
 
       try {
-        const catalogue = await readPublicPricingCatalogue(database, locale);
+        const catalogue = await route.read(database, locale);
         if (response.destroyed || response.headersSent) return true;
         response.writeHead(200, {
-          "cache-control": "public, max-age=60",
+          "cache-control": route.cacheControl,
           "content-type": "application/json; charset=utf-8",
           "content-language": locale,
           "x-content-type-options": "nosniff",
         });
         response.end(JSON.stringify(catalogue));
       } catch (error) {
-        logger.warn("billing.public_pricing.unavailable", {
+        logger.warn(route.event, {
           locale,
           errorName: error instanceof Error ? error.name : typeof error,
         });
-        sendNoStoreJson(response, 503, { error: "pricing_unavailable" });
+        sendNoStoreJson(response, 503, { error: route.error });
       }
       return true;
     },
