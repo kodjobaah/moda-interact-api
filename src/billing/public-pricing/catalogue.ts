@@ -27,6 +27,77 @@ export function isPublicPricingLocale(locale: string): boolean {
   return locales.has(locale);
 }
 
+export async function readPublicPromotionCatalogue(
+  database: Pick<PrismaClient, "$transaction">,
+  locale: string,
+  now = new Date(),
+) {
+  return database.$transaction(
+    async (transaction) => {
+      const plans = await transaction.merchantPricingPlan.findMany({
+        where: { isActive: true, publicationStatus: "READY" },
+        select: { shopifyPlanHandle: true, displayName: true },
+      });
+      const publicPlans = new Map(
+        plans.map((plan) => [plan.shopifyPlanHandle, plan.displayName]),
+      );
+      const campaigns = await transaction.promotionCampaign.findMany({
+        where: {
+          status: "ACTIVE",
+          startsAt: { lte: now },
+          expiresAt: { gt: now },
+          targetShopId: null,
+          translations: { some: { locale } },
+          OR: [
+            { scope: "GLOBAL" },
+            {
+              scope: "PLAN",
+              targetPlan: {
+                is: {
+                  active: true,
+                  shopifyPlanHandle: { in: [...publicPlans.keys()] },
+                },
+              },
+            },
+          ],
+        },
+        orderBy: [{ expiresAt: "asc" }, { id: "asc" }],
+        select: {
+          eligibilityType: true,
+          quantity: true,
+          expiresAt: true,
+          targetPlan: { select: { shopifyPlanHandle: true } },
+          translations: {
+            where: { locale },
+            select: { merchantTitle: true, merchantDescription: true },
+          },
+        },
+      });
+
+      const promotions = campaigns.flatMap((campaign) => {
+        const copy = campaign.translations[0];
+        const title = copy?.merchantTitle.trim();
+        const description = copy?.merchantDescription.trim();
+        if (!title || !description) return [];
+
+        return [{
+          title,
+          description,
+          recoveryCredits: campaign.quantity,
+          eligibilityType: campaign.eligibilityType,
+          planName: campaign.targetPlan
+            ? (publicPlans.get(campaign.targetPlan.shopifyPlanHandle) ?? null)
+            : null,
+          claimClosesAt: campaign.expiresAt.toISOString(),
+        }];
+      });
+
+      return { schemaVersion: 1, locale, promotions };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
+}
+
 export async function readPublicPricingCatalogue(
   database: Pick<PrismaClient, "$transaction">,
   locale: string,
