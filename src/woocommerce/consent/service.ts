@@ -41,6 +41,11 @@ type Evidence = {
   phoneConsentRevision: bigint;
   decisionSequence: bigint;
 };
+type ContinuationEvidence = {
+  canonicalPhone: string;
+  customerPhoneId: string;
+  phoneConsentRevision: bigint;
+};
 const conflict = (code: string) => new WooConsentHttpError(409, code);
 
 /** Called *inside* the write transaction so a revoked/rotated installation
@@ -155,6 +160,31 @@ async function insertPhone(
   };
 }
 
+async function findContinuationEvidence(
+  tx: Tx,
+  principal: WooInstallationPrincipal,
+  event: WooConsentEvent,
+  occurred: Date,
+): Promise<ContinuationEvidence> {
+  const disclosure = event.disclosure;
+  if (event.decision !== "GRANT" || !disclosure)
+    throw conflict("invalid_consent_continuation");
+
+  const [previous] = await tx.$queryRaw<ContinuationEvidence[]>(Prisma.sql`
+    SELECT "canonicalPhone", "customerPhoneId", "phoneConsentRevision"
+    FROM "commerce"."WhatsAppConsentEvidence"
+    WHERE "shopId" = ${principal.shopId} AND "installationId" = ${principal.installationId}
+      AND "eventId" = ${event.continuedFromEventId}
+      AND "purpose" = 'WHATSAPP_CHECKOUT_RECOVERY' AND "decision" = 'GRANT'
+      AND "decisionAt" = ${occurred} AND "canonicalPhone" <> ${event.canonicalPhone}
+      AND "disclosureText" = ${disclosure.text}
+      AND "disclosureVersion" = ${disclosure.version}
+      AND "disclosureLocale" = ${disclosure.locale}
+  `);
+  if (!previous) throw conflict("invalid_consent_continuation");
+  return previous;
+}
+
 /** No queue, outbox, checkout lookup, outbound message, billing or recovery model
  * is imported here. Consent is deliberately NOT a recovery work item. */
 export class WooConsentService {
@@ -200,22 +230,44 @@ export class WooConsentService {
               decisionSequence: previous.decisionSequence.toString(),
             };
           }
-          // New events coordinate recipient state only after the replay fast path.
-          await lockConsentKey(
-            tx,
-            principal.shopId,
-            `phone:${event.canonicalPhone}`,
-          );
-          const now = this.now();
           const occurred = new Date(event.occurredAt);
-          // Woo validates the action timestamp, then the API bounds clock skew and
-          // insists that *accepted* decisions have increasing observed times.
+          const previous = event.continuedFromEventId
+            ? await findContinuationEvidence(tx, principal, event, occurred)
+            : null;
+          const recipients = previous
+            ? [previous.canonicalPhone, event.canonicalPhone].sort()
+            : [event.canonicalPhone];
+          for (const recipient of recipients)
+            await lockConsentKey(tx, principal.shopId, `phone:${recipient}`);
+
+          const now = this.now();
+          // Standalone grants must reach the API promptly. A phone correction
+          // can only carry the original decision with matching hosted evidence.
           if (
             occurred.getTime() > now.getTime() ||
             (event.decision === "GRANT" &&
+              !event.continuedFromEventId &&
               now.getTime() - occurred.getTime() > 300_000)
           ) {
             throw conflict("stale_consent_action");
+          }
+          if (previous) {
+            const original = await locatePhone(
+              tx,
+              principal.shopId,
+              previous.canonicalPhone,
+            );
+            // The previous decision must still be active for the same phone.
+            // Locks on both recipients serialize the correction with withdrawals.
+            if (
+              !original ||
+              original.id !== previous.customerPhoneId ||
+              original.whatsappConsentDecision !== "GRANTED" ||
+              original.whatsappConsentRevision !==
+                previous.phoneConsentRevision ||
+              original.whatsappNoContact
+            )
+              throw conflict("inactive_consent_continuation");
           }
           const phone =
             (await locatePhone(tx, principal.shopId, event.canonicalPhone)) ??

@@ -43,7 +43,7 @@ paths:
         "401":
           description: Invalid, revoked or rotated installation credential
         "409":
-          description: Replay conflict, stale choice or ambiguous phone
+          description: Replay conflict, stale choice, invalid continuation or ambiguous phone
         "413":
           description: Request exceeds 8192 bytes
         "422":
@@ -95,6 +95,12 @@ components:
           oneOf:
             - $ref: "#/components/schemas/MarketingDisclosure"
             - type: "null"
+        continuedFromEventId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: "^[A-Za-z0-9][A-Za-z0-9._:~-]{0,127}$"
+          description: Earlier active GRANT carried forward after a phone correction in the same checkout
       allOf:
         - if:
             properties:
@@ -112,6 +118,7 @@ components:
             properties:
               disclosure:
                 type: "null"
+              continuedFromEventId: false
     MarketingDisclosure:
       type: object
       additionalProperties: false

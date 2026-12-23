@@ -23,6 +23,8 @@ export interface WooConsentEvent {
   canonicalPhone: string;
   occurredAt: string;
   disclosure: WooConsentDisclosure | null;
+  /** The prior GRANT for this active checkout selection, used after a phone edit. */
+  continuedFromEventId?: string;
 }
 
 export interface WooConsentResult {
@@ -93,20 +95,33 @@ const identifier = /^[A-Za-z0-9][A-Za-z0-9._:~-]{0,127}$/;
 const canonical = /^[1-9][0-9]{1,14}$/;
 
 export function parseWooConsentEvent(value: unknown): WooConsentEvent {
-  const input = exact(value, [
+  const keys = [
     "schemaVersion",
     "eventId",
     "decision",
     "canonicalPhone",
     "occurredAt",
     "disclosure",
-  ]);
+  ];
+  const hasContinuation =
+    isObject(value) && Object.hasOwn(value, "continuedFromEventId");
+  if (hasContinuation) keys.push("continuedFromEventId");
+  const input = exact(value, keys);
   if (
     input.schemaVersion !== WOO_CONSENT_VERSION ||
     (input.decision !== "GRANT" && input.decision !== "REVOKE")
   )
     throw invalid();
   const decision = input.decision as WooConsentDecision;
+  const eventId = str(input.eventId, 128, identifier);
+  const continuedFromEventId = hasContinuation
+    ? str(input.continuedFromEventId, 128, identifier)
+    : undefined;
+  if (
+    continuedFromEventId &&
+    (decision !== "GRANT" || continuedFromEventId === eventId)
+  )
+    throw invalid();
   let disclosure: WooConsentEvent["disclosure"] = null;
   if (decision === "GRANT") {
     const d = exact(input.disclosure, ["version", "locale", "text"]);
@@ -131,10 +146,11 @@ export function parseWooConsentEvent(value: unknown): WooConsentEvent {
   }
   return {
     schemaVersion: WOO_CONSENT_VERSION,
-    eventId: str(input.eventId, 128, identifier),
+    eventId,
     decision,
     canonicalPhone: str(input.canonicalPhone, 15, canonical),
     occurredAt: timestamp(input.occurredAt),
     disclosure,
+    ...(continuedFromEventId ? { continuedFromEventId } : {}),
   };
 }
