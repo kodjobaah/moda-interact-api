@@ -388,6 +388,92 @@ test("PostgreSQL resolver query enforces latest generation and returns coupon co
       { method: "AUTOMATIC", providerDiscountId: "discount-two" },
     ],
   });
+  assert.equal(
+    await resolver.resolveBillingPhone(principal, {
+      recoveryId: "restore_current_generation",
+      token: currentToken,
+      checkoutKey: checkoutToken,
+    }),
+    "+447400000000",
+  );
+
+  const resumedId = "restore_resumed_phone";
+  const resumedKey = "resumed_phone_checkout";
+  const resumedToken = token(17);
+  await insertRecovery({
+    id: resumedId,
+    token: resumedToken,
+    checkoutToken: resumedKey,
+    generation: 1,
+    status: "CANCELLED",
+    lastActivityAt: now,
+    snapshot: originalSnapshot,
+  });
+  await insertAttempt({
+    recoveryId: resumedId,
+    conversationId: "unused_phone_conversation",
+    attemptId: "attempt_resumed_phone",
+    status: "PENDING",
+    sentAt: null,
+    outboundMessageId: null,
+  });
+  const resumedPhoneRequest = {
+    recoveryId: resumedId,
+    token: resumedToken,
+    checkoutKey: resumedKey,
+  };
+  assert.equal(
+    await resolver.resolveBillingPhone(principal, resumedPhoneRequest),
+    null,
+  );
+  await prisma.checkoutRecoveryStatusHistory.create({
+    data: {
+      checkoutRecoveryId: resumedId,
+      fromStatus: "DETECTED",
+      toStatus: "CANCELLED",
+      reason: "CHECKOUT_RESUMED",
+      source: "woocommerce.checkout",
+    },
+  });
+  const resumedBasketRequest = {
+    schemaVersion: "woo.restore.resolve.v1" as const,
+    recoveryId: resumedId,
+    token: resumedToken,
+  };
+  assert.equal(await resolver.resolve(principal, resumedBasketRequest), null);
+  const replay = await resolver.resolve(principal, resumedBasketRequest, true);
+  assert.deepEqual(replay?.snapshot, originalSnapshot);
+  assert.equal(replay?.checkoutAlreadyResumed, true);
+  assert.equal(
+    (await prisma.checkoutRecovery.findUnique({ where: { id: resumedId } }))
+      ?.status,
+    "CANCELLED",
+  );
+  await insertRecovery({
+    id: "restore_newer_phone_generation",
+    token: token(18),
+    checkoutToken: resumedKey,
+    generation: 2,
+    status: "DETECTED",
+    lastActivityAt: now,
+    snapshot: originalSnapshot,
+  });
+  assert.equal(
+    await resolver.resolve(principal, resumedBasketRequest, true),
+    null,
+  );
+  assert.equal(
+    await resolver.resolveBillingPhone(principal, resumedPhoneRequest),
+    "+447400000000",
+  );
+  assert.equal(
+    await resolver.resolveBillingPhone(principal, {
+      ...resumedPhoneRequest,
+      checkoutKey: checkoutToken,
+    }),
+    null,
+  );
+
   // The restored checkout must never inherit the failed attempt's promise.
   // Seed the same exact compensation lineage and historical dispatch evidence
   // that Background persists; no provider or billing writer is mocked here.

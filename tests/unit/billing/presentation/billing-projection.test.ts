@@ -378,6 +378,33 @@ test("outstanding purchase disables just its matching usage-event offer", () => 
   assert.equal(projected.topUps.latestPurchase?.id, purchase.id);
 });
 
+test("existing Stripe downgrades use the lower allowance while retaining usage and the historical grant", () => {
+  const state = paidSnapshot();
+  const subscription = state.core.subscription!;
+  subscription.providerSubscriptionId = "cs_test_downgrade";
+  const period = subscription.billingPeriod!;
+  const counter = period.entitlementCounters[0]!;
+  period.includedRecoveryCreditsGranted = 10;
+  counter.currentAllowanceQuantity = 10;
+
+  assert.deepEqual(evaluate(state).capacity.paidIncluded, {
+    granted: 30,
+    currentAllowance: 10,
+    committed: 3,
+    reserved: 2,
+    forfeited: 4,
+    remaining: 1,
+  });
+
+  period.includedRecoveryCreditsGranted = 11;
+  assert.throws(
+    () => evaluate(state),
+    (error: unknown) =>
+      error instanceof BillingPresentationError &&
+      error.code === "billing_integrity_invalid",
+  );
+});
+
 test("pure stage guards reject bad tenant, invalid paid period, conflicting cancellation and invalid purchase", () => {
   const state = snapshot();
   assert.throws(

@@ -12,6 +12,7 @@ import { WooReadCredentialVerifier } from "../woocommerce/rest-read/credential-v
 import { WooReadAuthorizationService } from "../woocommerce/rest-read/authorization.service.js";
 import { createWooRestReadAuthorizationRoutes } from "../woocommerce/rest-read/authorization.routes.js";
 import { createWooCheckoutActivityRoute } from "../woocommerce/activity/routes.js";
+import { createWooRecoveryUrlPolicy } from "../woocommerce/activity/recovery-url-policy.js";
 import type { WooCheckoutPublisher } from "../woocommerce/activity/producer.js";
 import type { WooOrderPublisher } from "../woocommerce/activity/order-producer.js";
 import type { ApiPlatformConfigurationReader } from "../platform-configuration/service.js";
@@ -115,6 +116,10 @@ export function createWooRoutes(options: {
       : undefined;
   const activity = createWooCheckoutActivityRoute({
     authenticator,
+    recoveryUrlBlocked: createWooRecoveryUrlPolicy(
+      prisma,
+      config.deploymentEnvironment ?? config.environment,
+    ),
     publisher: options.checkoutPublisher ?? {
       async publish() {
         throw new Error("woo_checkout_redis_unavailable");

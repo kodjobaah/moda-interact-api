@@ -9,6 +9,7 @@ import {
   SubscriptionProjectionStatus,
 } from "@prisma/client";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
+import { isStripeCheckoutId } from "../stripe/client.js";
 import type { BillingSnapshotReader } from "./billing-snapshot.reader.js";
 import {
   BillingPresentationError,
@@ -145,6 +146,7 @@ export function validateBillingPeriod(
   const paidPlan = subscription?.plan?.kind === BillingPlanKind.PAID_METERED;
   const paidPeriod = subscription?.billingPeriod;
   const periodCounter = paidPeriod?.entitlementCounters[0];
+  const currentAllowance = periodCounter?.currentAllowanceQuantity;
   const validPaidPeriod = Boolean(
     paidPlan &&
     paidPeriod &&
@@ -167,10 +169,16 @@ export function validateBillingPeriod(
     periodCounter.counter ===
       BillingPeriodEntitlementCounterKind.INCLUDED_RECOVERY_CREDITS &&
     isNonNegativeInteger(periodCounter.grantedQuantity) &&
-    periodCounter.grantedQuantity ===
-      paidPeriod.includedRecoveryCreditsGranted &&
-    (periodCounter.currentAllowanceQuantity === null ||
-      isNonNegativeInteger(periodCounter.currentAllowanceQuantity)) &&
+    (periodCounter.grantedQuantity ===
+      paidPeriod.includedRecoveryCreditsGranted ||
+      // Older Stripe downgrades stored the new allowance in the period snapshot.
+      (isStripeCheckoutId(subscription?.providerSubscriptionId) &&
+        isNonNegativeInteger(currentAllowance) &&
+        paidPeriod.includedRecoveryCreditsGranted === currentAllowance &&
+        currentAllowance < periodCounter.grantedQuantity)) &&
+    (currentAllowance === null ||
+      (isNonNegativeInteger(currentAllowance) &&
+        currentAllowance <= periodCounter.grantedQuantity)) &&
     isNonNegativeInteger(periodCounter.committedQuantity) &&
     isNonNegativeInteger(periodCounter.reservedQuantity) &&
     isNonNegativeInteger(periodCounter.forfeitedQuantity),

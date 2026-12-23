@@ -286,6 +286,51 @@ test("top-up fulfillment requires a completed paid checkout matching the origina
   );
 });
 
+test("top-up refund evidence links the refunded Stripe payment to its original purchase", async () => {
+  const stripe = new StripeBillingClient(config, async (url) => {
+    assert.equal(
+      new URL(String(url)).pathname,
+      "/v1/payment_intents/pi_fixture",
+    );
+    return Response.json({
+      id: "pi_fixture",
+      metadata: { moda_billing_operation: quote.id },
+      latest_charge: "ch_fixture",
+      status: "succeeded",
+    });
+  });
+  const evidence = evidenceFor(quote, stripe);
+  const charge = {
+    id: "ch_fixture",
+    payment_intent: "pi_fixture",
+    amount: 500,
+    amount_refunded: 500,
+    currency: "usd",
+  };
+
+  assert.deepEqual(await evidence.normalize(event("charge.refunded", charge)), {
+    topic: "saas_billing_contract.refunded",
+    providerContractId: reference,
+    normalizedPayload: {
+      charge: {
+        id: reference,
+        status: "refunded",
+        transactions: [
+          {
+            id: "ch_fixture",
+            completed_at: createdAt.toISOString(),
+            amount_refunded: "5.00",
+          },
+        ],
+      },
+    },
+  });
+  await assert.rejects(
+    evidence.normalize(event("charge.refunded", { ...charge, id: "ch_other" })),
+    /stripe_refund_evidence_invalid/,
+  );
+});
+
 test("paid Stripe invoices project activation and renewal against the same checkout reference", async () => {
   const create = {
     ...quote,

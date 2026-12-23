@@ -3,7 +3,11 @@ import test from "node:test";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { WooUnauthenticatedError } from "../../../../src/auth/woo-installation/authenticator.js";
-import { WOO_RESTORE_RESOLVE_PATH } from "../../../../src/woocommerce/recovery-restore/contract.js";
+import {
+  WOO_RESTORE_BILLING_PHONE_PATH,
+  WOO_RESTORE_BILLING_PHONE_VERSION,
+  WOO_RESTORE_RESOLVE_PATH,
+} from "../../../../src/woocommerce/recovery-restore/contract.js";
 import { createWooRecoveryRestoreRoute } from "../../../../src/woocommerce/recovery-restore/routes.js";
 
 const token = Buffer.alloc(32, 7).toString("base64url");
@@ -36,19 +40,21 @@ type RestoreRouteOptions = Parameters<typeof createWooRecoveryRestoreRoute>[0];
 
 async function exercise(
   options: Omit<RestoreRouteOptions, "service"> & {
-    service: Pick<RestoreRouteOptions["service"], "resolve">;
+    service: Pick<RestoreRouteOptions["service"], "resolve"> &
+      Partial<Pick<RestoreRouteOptions["service"], "resolveBillingPhone">>;
   },
   body: string,
   suffix = "",
   headers: Record<string, string> = { "content-type": "application/json" },
+  path = WOO_RESTORE_RESOLVE_PATH,
 ) {
   const route = createWooRecoveryRestoreRoute({
     ...options,
     service: {
-      ...options.service,
       async resolveBillingPhone() {
         throw new Error("Unexpected billing phone resolution");
       },
+      ...options.service,
     },
   });
   const server = createServer((request, response) => {
@@ -62,23 +68,109 @@ async function exercise(
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const response = await fetch(
-      `${origin}${WOO_RESTORE_RESOLVE_PATH}${suffix}`,
-      {
-        method: "POST",
-        headers,
-        body,
-      },
-    );
+    const response = await fetch(`${origin}${path}${suffix}`, {
+      method: "POST",
+      headers,
+      body,
+    });
     return {
       status: response.status,
       cache: response.headers.get("cache-control"),
+      messageSent: response.headers.get("x-moda-recovery-message-sent"),
+      checkoutAlreadyResumed: response.headers.get(
+        "x-moda-recovery-already-resumed",
+      ),
       json: await response.json(),
     };
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }
+
+test("billing phone is returned only in the authenticated no-store response and never logged", async () => {
+  const phone = "+447700900123";
+  const calls: unknown[] = [];
+  const logs: unknown[] = [];
+  const request = {
+    ...payload,
+    schemaVersion: WOO_RESTORE_BILLING_PHONE_VERSION,
+    checkoutKey: eligible.checkoutKey,
+  };
+  let failure = false;
+  const options = {
+    authenticator: {
+      async authenticate() {
+        return principal;
+      },
+    },
+    service: {
+      async resolve() {
+        throw new Error("unexpected basket resolution");
+      },
+      async resolveBillingPhone(
+        actualPrincipal: typeof principal,
+        phoneRequest: unknown,
+      ) {
+        calls.push([actualPrincipal, phoneRequest]);
+        if (failure)
+          throw new Error(`unexpected upstream error ${phone} ${token}`);
+        return phone;
+      },
+    },
+    logger: {
+      info(...args: unknown[]) {
+        logs.push(args);
+      },
+      error(...args: unknown[]) {
+        logs.push(args);
+      },
+    } as never,
+  };
+  const result = await exercise(
+    options,
+    JSON.stringify(request),
+    "",
+    undefined,
+    WOO_RESTORE_BILLING_PHONE_PATH,
+  );
+  assert.equal(result.status, 200);
+  assert.equal(result.cache, "no-store");
+  assert.deepEqual(result.json, {
+    schemaVersion: WOO_RESTORE_BILLING_PHONE_VERSION,
+    billingPhone: phone,
+  });
+  assert.deepEqual(calls, [
+    [
+      principal,
+      {
+        recoveryId: payload.recoveryId,
+        token,
+        checkoutKey: eligible.checkoutKey,
+      },
+    ],
+  ]);
+  const invalid = await exercise(
+    options,
+    JSON.stringify({ ...request, billingPhone: phone }),
+    "",
+    undefined,
+    WOO_RESTORE_BILLING_PHONE_PATH,
+  );
+  assert.equal(invalid.status, 400);
+  assert.equal(calls.length, 1);
+  failure = true;
+  const unavailable = await exercise(
+    options,
+    JSON.stringify(request),
+    "",
+    undefined,
+    WOO_RESTORE_BILLING_PHONE_PATH,
+  );
+  assert.equal(unavailable.status, 503);
+  assert.deepEqual(unavailable.json, { error: "restore_unavailable" });
+  assert.doesNotMatch(JSON.stringify(logs), /447700900123/);
+  assert.equal(JSON.stringify(logs).includes(token), false);
+});
 
 test("installation-authenticated resolve returns the strict no-store v1 contract", async () => {
   const calls: unknown[] = [];
@@ -93,7 +185,7 @@ test("installation-authenticated resolve returns the strict no-store v1 contract
       service: {
         async resolve(actualPrincipal, request) {
           calls.push([actualPrincipal, request]);
-          return eligible as never;
+          return { ...eligible, initialMessageSent: true } as never;
         },
       },
       logger: { info() {}, warn() {}, error() {} } as never,
@@ -103,9 +195,46 @@ test("installation-authenticated resolve returns the strict no-store v1 contract
 
   assert.equal(result.status, 200);
   assert.equal(result.cache, "no-store");
+  assert.equal(result.messageSent, "1");
   assert.deepEqual(result.json, eligible);
   assert.equal(calls[0] as string, "auth");
   assert.deepEqual(calls[1], [principal, payload]);
+});
+
+test("only opted-in Woo installs receive the resumed basket with the replay marker in a header", async () => {
+  const options = {
+    authenticator: {
+      async authenticate() {
+        return principal;
+      },
+    },
+    service: {
+      async resolve(
+        _principal: typeof principal,
+        _request: unknown,
+        allowResumedCheckout?: boolean,
+      ) {
+        return allowResumedCheckout
+          ? ({
+              ...eligible,
+              initialMessageSent: true,
+              checkoutAlreadyResumed: true,
+            } as never)
+          : null;
+      },
+    },
+    logger: { info() {}, error() {} } as never,
+  };
+  const denied = await exercise(options, JSON.stringify(payload));
+  assert.equal(denied.status, 404);
+  assert.equal(denied.checkoutAlreadyResumed, null);
+  const replay = await exercise(options, JSON.stringify(payload), "", {
+    "content-type": "application/json",
+    "x-moda-allow-resumed-restore": "1",
+  });
+  assert.equal(replay.status, 200);
+  assert.equal(replay.checkoutAlreadyResumed, "1");
+  assert.deepEqual(replay.json, eligible);
 });
 
 test("the same v1 route forwards a complete ordered offer union without caching", async () => {
@@ -138,6 +267,7 @@ test("the same v1 route forwards a complete ordered offer union without caching"
 
   assert.equal(result.status, 200);
   assert.equal(result.cache, "no-store");
+  assert.equal(result.messageSent, "0");
   assert.deepEqual(result.json, grouped);
 });
 
