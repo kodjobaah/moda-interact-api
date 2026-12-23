@@ -576,3 +576,169 @@ test(
     }
   },
 );
+
+test(
+  "Starter bonus is claimed once and expires with the first paid period",
+  { skip: !url },
+  async () => {
+    if (!url) return;
+    const db = new PrismaClient({ datasources: { db: { url } } });
+    const suffix = randomUUID();
+    const shopId = "first-cycle-" + suffix;
+    const adminId = "first-cycle-admin-" + suffix;
+    const planId = "first-cycle-starter-" + suffix;
+    const campaignId = "first-cycle-promo-" + suffix;
+    const periodStart = new Date("2026-10-10T12:00:00Z");
+    const periodEnd = new Date("2026-11-09T12:00:00Z");
+    const offerEnd = new Date("2026-10-28T12:00:00Z");
+    let clock = now;
+    const service = new MerchantPromotionsService(db, () => clock);
+    const read = { offerPage: 1, historyPage: 1, locale: "en" };
+    try {
+      await db.platformAdmin.create({
+        data: { id: adminId, email: suffix + "@test.invalid" },
+      });
+      await db.billingPlan.create({
+        data: {
+          id: planId,
+          name: "Starter",
+          shopifyPlanHandle: planId,
+          kind: "PAID_METERED",
+          active: true,
+          shopifyUsageEventHandle: "message-meter",
+          includedRecoveryConversationAllowance: 10,
+        },
+      });
+      const shop = await db.shop.create({
+        data: {
+          id: shopId,
+          domain: "https://" + shopId + ".invalid",
+          platform: "WOOCOMMERCE",
+        },
+      });
+      const installation = await db.wooCommerceInstallation.create({
+        data: {
+          shopId,
+          canonicalSiteUrl: shop.domain,
+          credentialDigest: Buffer.alloc(32),
+        },
+      });
+      const subscription = await db.subscription.create({
+        data: { shopId, status: "ACTIVE", planId },
+      });
+      const principal: WooInstallationPrincipal = {
+        shopId,
+        canonicalSiteUrl: shop.domain,
+        installationId: installation.id,
+        credentialVersion: installation.credentialVersion,
+      };
+      await db.promotionCampaign.create({
+        data: {
+          id: campaignId,
+          name: "Starter launch bonus",
+          scope: "PLAN",
+          targetPlanId: planId,
+          eligibilityType: "FIRST_PAID_BILLING_CYCLE",
+          quantity: 5,
+          startsAt: past,
+          expiresAt: offerEnd,
+          status: "ACTIVE",
+          createdByPlatformAdminId: adminId,
+        },
+      });
+
+      assert.equal((await service.read(principal, read)).offers.length, 0);
+      const createPeriod = (start: Date, end: Date) =>
+        db.billingPeriod.create({
+          data: {
+            shopId,
+            subscriptionId: subscription.id,
+            planId,
+            planKindSnapshot: "PAID_METERED",
+            periodStart: start,
+            periodEnd: end,
+          },
+        });
+      const first = await createPeriod(periodStart, periodEnd);
+      await db.subscription.update({
+        where: { id: subscription.id },
+        data: {
+          billingPeriodId: first.id,
+          providerSubscriptionId: "sub_" + suffix,
+          currentPeriodStart: periodStart,
+          currentPeriodEnd: periodEnd,
+        },
+      });
+      const before = await service.read(principal, read);
+      assert.equal(before.offers[0]?.quantity, 5);
+      const request = { campaignId, expectedRevision: before.revision };
+      const selected = await service.select(principal, request);
+      assert.equal(selected.selection.remainingQuantity, 5);
+      assert.equal(selected.selection.expiresAt, periodEnd.toISOString());
+      const retry = await service.select(principal, request);
+      assert.equal(retry.selection.remainingQuantity, 5);
+      const grants = await db.promotionalCreditGrant.findMany({
+        where: { shopId },
+      });
+      assert.equal(grants.length, 1);
+      assert.equal(grants[0]?.billingPeriodId, first.id);
+      assert.equal(grants[0]?.selectionCount, 1);
+
+      clock = offerEnd;
+      assert.equal(
+        (await service.read(principal, read)).selection?.spendable,
+        true,
+      );
+      clock = periodEnd;
+      const ended = await service.read(principal, read);
+      assert.equal(ended.selection?.spendable, false);
+      assert.equal(ended.selection?.locked, false);
+      assert.equal(ended.history.entries[0]?.status, "EXPIRED");
+
+      const secondEnd = new Date("2026-12-09T12:00:00Z");
+      await db.billingPeriod.update({
+        where: { id: first.id },
+        data: { status: "CLOSED" },
+      });
+      const second = await createPeriod(periodEnd, secondEnd);
+      await db.subscription.update({
+        where: { id: subscription.id },
+        data: {
+          billingPeriodId: second.id,
+          currentPeriodStart: periodEnd,
+          currentPeriodEnd: secondEnd,
+        },
+      });
+      await db.promotionCampaign.update({
+        where: { id: campaignId },
+        data: { expiresAt: future },
+      });
+      const renewed = await service.read(principal, read);
+      assert.equal(renewed.offers.length, 0);
+      await assert.rejects(
+        service.select(principal, {
+          campaignId,
+          expectedRevision: renewed.revision,
+        }),
+        (error: unknown) =>
+          error instanceof PromotionDomainError &&
+          error.code === "promotion_not_eligible",
+      );
+      assert.equal(
+        await db.promotionalCreditGrant.count({ where: { shopId } }),
+        1,
+      );
+    } finally {
+      await db.merchantPromotionSelection.deleteMany({ where: { shopId } });
+      await db.promotionalCreditGrant.deleteMany({ where: { shopId } });
+      await db.promotionCampaign.deleteMany({ where: { id: campaignId } });
+      await db.billingPeriod.deleteMany({ where: { shopId } });
+      await db.subscription.deleteMany({ where: { shopId } });
+      await db.wooCommerceInstallation.deleteMany({ where: { shopId } });
+      await db.shop.deleteMany({ where: { id: shopId } });
+      await db.billingPlan.deleteMany({ where: { id: planId } });
+      await db.platformAdmin.deleteMany({ where: { id: adminId } });
+      await db.$disconnect();
+    }
+  },
+);

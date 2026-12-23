@@ -132,6 +132,7 @@ export class BillingSnapshotReader {
               quantity: true,
               committedQuantity: true,
               reservedQuantity: true,
+              billingPeriod: { select: { periodEnd: true, status: true } },
               campaign: {
                 select: {
                   id: true,

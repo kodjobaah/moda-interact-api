@@ -5,7 +5,10 @@ import type {
   PromotionSelection,
 } from "./contract.js";
 import { PromotionDomainError } from "./contract.js";
-import type { StoredPromotionSelection } from "./context.js";
+import {
+  promotionGrantExpiry,
+  type StoredPromotionSelection,
+} from "./context.js";
 
 export interface PromotionCampaignScope {
   scope: string;
@@ -82,6 +85,7 @@ export function selectedPromotion(
     throw new PromotionDomainError(409, "promotion_integrity_invalid");
   }
   const remaining = remainingPromotionCredits(grant);
+  const expiresAt = promotionGrantExpiry(grant);
   const targetEligible = isPromotionTargetEligible(campaign, shopId, planId);
   const exhausted = Boolean(grant.exhaustedAt) || remaining === 0;
   return {
@@ -94,15 +98,16 @@ export function selectedPromotion(
     committedQuantity: grant.committedQuantity,
     reservedQuantity: grant.reservedQuantity,
     remainingQuantity: remaining,
-    expiresAt: campaign.expiresAt.toISOString(),
-    locked: campaign.expiresAt > now,
+    expiresAt: expiresAt.toISOString(),
+    locked: expiresAt > now,
     exhausted,
     campaignStatus: campaign.status,
     targetEligible,
     spendable:
       campaign.status === "ACTIVE" &&
       campaign.startsAt <= now &&
-      campaign.expiresAt > now &&
+      expiresAt > now &&
+      (!grant.billingPeriod || grant.billingPeriod.status === "OPEN") &&
       targetEligible &&
       !exhausted,
   };
@@ -197,6 +202,7 @@ export function promotionHistoryEntry(
     lastSelectedAt: Date | null;
     firstUsedAt: Date | null;
     exhaustedAt: Date | null;
+    billingPeriod?: { periodEnd: Date } | null;
     campaign: {
       id: string;
       name: string;
@@ -220,7 +226,7 @@ export function promotionHistoryEntry(
     ).slice(0, 255),
     status: promotionHistoryStatus(
       grant,
-      grant.campaign,
+      { ...grant.campaign, expiresAt: promotionGrantExpiry(grant) },
       shopId,
       planId,
       grant.campaign.events[0]?.createdAt ?? null,
@@ -231,6 +237,6 @@ export function promotionHistoryEntry(
     committedQuantity: grant.committedQuantity,
     remainingQuantity: remaining,
     lastSelectedAt: grant.lastSelectedAt?.toISOString() ?? null,
-    expiresAt: grant.campaign.expiresAt.toISOString(),
+    expiresAt: promotionGrantExpiry(grant).toISOString(),
   };
 }

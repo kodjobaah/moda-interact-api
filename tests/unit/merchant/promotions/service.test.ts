@@ -23,7 +23,14 @@ const context = {
 };
 
 /** Narrow in-memory Prisma seam: verifies the command never resets grant quantities. */
-function fakePersistence() {
+function fakePersistence(firstPaidCycle: boolean | null = null) {
+  const period = {
+    id: "first-period",
+    planId: context.planId,
+    periodStart: new Date("2026-10-10T00:00:00Z"),
+    periodEnd: new Date("2026-11-09T00:00:00Z"),
+    status: "OPEN",
+  };
   const campaigns = new Map(
     ["campaign-a", "campaign-b", "campaign-foreign"].map(
       (id) =>
@@ -32,13 +39,23 @@ function fakePersistence() {
           {
             id,
             name: id,
-            quantity: 8,
+            quantity: firstPaidCycle === null ? 8 : 5,
+            eligibilityType:
+              firstPaidCycle === null ? "STANDARD" : "FIRST_PAID_BILLING_CYCLE",
             status: "ACTIVE",
-            scope: id === "campaign-foreign" ? "SHOP" : "GLOBAL",
+            scope:
+              id === "campaign-foreign"
+                ? "SHOP"
+                : firstPaidCycle === null
+                  ? "GLOBAL"
+                  : "PLAN",
             startsAt: past,
             expiresAt: future,
             targetShopId: id === "campaign-foreign" ? "foreign-shop" : null,
-            targetPlanId: null,
+            targetPlanId:
+              firstPaidCycle !== null && id !== "campaign-foreign"
+                ? period.planId
+                : null,
             translations: [{ locale: "en", merchantTitle: id }],
           },
         ] as const,
@@ -50,6 +67,7 @@ function fakePersistence() {
       id: string;
       shopId: string;
       campaignId: string;
+      billingPeriodId?: string;
       quantity: number;
       reservedQuantity: number;
       committedQuantity: number;
@@ -97,8 +115,28 @@ function fakePersistence() {
         planId: context.planId,
         updatedAt: context.subscriptionUpdatedAt,
         plan: { id: context.planId, active: true },
+        providerSubscriptionId: "stripe-subscription",
+        currentPeriodStart: period.periodStart,
+        currentPeriodEnd: period.periodEnd,
+        trialEndsAt: null,
+        shop: { status: "ACTIVE" },
+        billingPeriod:
+          firstPaidCycle === null
+            ? null
+            : {
+                ...period,
+                shopId,
+                subscriptionId: context.subscriptionId,
+                openingPlanId: period.planId,
+                planKindSnapshot: "PAID_METERED",
+              },
       }),
     },
+    billingPeriod: {
+      findFirst: async () =>
+        firstPaidCycle === false ? { id: "prior-paid" } : null,
+    },
+    shopRemoval: { findUnique: async () => null },
     merchantPromotionSelection: {
       findUnique: async () => {
         if (!selected) return null;
@@ -115,6 +153,7 @@ function fakePersistence() {
             committedQuantity: grant.committedQuantity,
             exhaustedAt: grant.exhaustedAt,
             version: grant.version,
+            billingPeriod: grant.billingPeriodId === period.id ? period : null,
             campaign: campaigns.get(grant.campaignId),
           },
         };
@@ -146,7 +185,7 @@ function fakePersistence() {
     promotionalCreditGrant: {
       upsert: async (input: {
         where: { campaignId_shopId: { campaignId: string } };
-        create: { quantity: number };
+        create: { quantity: number; billingPeriodId?: string };
       }) => {
         const campaignId = input.where.campaignId_shopId.campaignId;
         if (!grants.has(campaignId))
@@ -155,6 +194,9 @@ function fakePersistence() {
             campaignId,
             shopId,
             quantity: input.create.quantity,
+            ...(input.create.billingPeriodId
+              ? { billingPeriodId: input.create.billingPeriodId }
+              : {}),
             reservedQuantity: 0,
             committedQuantity: 0,
             exhaustedAt: null,
@@ -284,4 +326,35 @@ test("expired selection permits replacement without resetting old grant balances
       error instanceof PromotionDomainError &&
       error.code === "promotion_not_eligible",
   );
+});
+
+test("the Woo Starter claim uses the first paid period and a retry cannot replenish it", async () => {
+  const fixture = fakePersistence(true);
+  const request = {
+    campaignId: "campaign-a",
+    expectedRevision: fixture.revision(),
+  };
+  const firstClaim = await fixture.service.select(principal, request);
+  assert.equal(firstClaim.selection.expiresAt, "2026-11-09T00:00:00.000Z");
+  assert.equal(firstClaim.selection.remainingQuantity, 5);
+  assert.equal(
+    fixture.grants.get(request.campaignId)?.billingPeriodId,
+    "first-period",
+  );
+
+  const retry = await fixture.service.select(principal, request);
+  assert.deepEqual(retry, firstClaim);
+  assert.equal(fixture.grants.get(request.campaignId)?.selectionCount, 1);
+
+  const renewed = fakePersistence(false);
+  await assert.rejects(
+    renewed.service.select(principal, {
+      ...request,
+      expectedRevision: renewed.revision(),
+    }),
+    (error: unknown) =>
+      error instanceof PromotionDomainError &&
+      error.code === "promotion_not_eligible",
+  );
+  assert.equal(renewed.grants.size, 0);
 });
