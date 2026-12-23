@@ -12,7 +12,7 @@ The WooCommerce plugin owns checkout verification: session/cart, Classic nonce o
 
 The API independently authenticates the installation, rechecks Shop and installation status/credential version in the consent transaction, validates a single canonical recipient, records immutable consent evidence and ensures ordering/idempotency. Merchant ID and the fixed `WHATSAPP_CHECKOUT_RECOVERY` purpose derive from the authenticated route; no `shopId`, `customerId`, checkout key, merchant URL or purpose field is accepted in the body.
 
-## Six-field v2 payload
+## v2 payload
 
 ```json
 {
@@ -29,7 +29,9 @@ The API independently authenticates the installation, rechecks Shop and installa
 }
 ```
 
-Top-level fields are **exactly** `schemaVersion`, `eventId`, `decision`, `canonicalPhone`, `occurredAt`, `disclosure`. For `REVOKE`, `disclosure` must be **null** and no checkbox/unchecked flag is needed. GRANT requires exactly `version`, `locale`, `text` in `disclosure`, containing the exact wording shown to the customer. Disclosure revisions `moda.woo.whatsapp-recovery-marketing.vN` are independent of transport v2 and translations need not contain a merchant URL/name or particular English phrase.
+The six fields shown above are required. For `REVOKE`, `disclosure` must be **null**. GRANT requires exactly `version`, `locale`, `text` in `disclosure`, containing the exact wording shown to the customer. Disclosure revisions `moda.woo.whatsapp-recovery-marketing.vN` are independent of transport v2 and translations need not contain a merchant URL/name or particular English phrase.
+
+A GRANT may also include `continuedFromEventId` when the shopper corrects their number in the same active checkout. The plugin carries forward the original action time and disclosure. The reference must identify an active GRANT for a different phone from the same authenticated installation and merchant, with the same action time and disclosure.
 
 `canonicalPhone` is digits-only E.164, normalised/validated once by the published Shared identity helper. `occurredAt` is the actual server-observed consent action time in canonical UTC milliseconds, not API receipt time. `eventId` is stable across retries and scoped to the authenticated shop. The API never creates consent merely because a shopper enters a phone number.
 
@@ -40,7 +42,7 @@ See the canonical OpenAPI 3.1 specification at `docs/openapi/arch046-woo-consent
 1. Authenticate installation credentials using the existing authenticator.
 2. Parse bounded JSON and reject unsupported versions/fields.
 3. In a short PostgreSQL transaction, revalidate installation and shop via **one locked JOIN**; serialise by event ID and canonical recipient; check immutable evidence for duplicate/replay conflicts.
-4. Preserve safe observed-time ordering. Reject future timestamps and GRANT older than five minutes (these are server clock-freshness constraints, **not** consent expiration). Do not remove these until a reviewed replacement ordering protocol exists.
+4. Reject future timestamps and standalone GRANT requests older than five minutes. For a phone correction, validate the earlier evidence and lock both recipients before checking current consent. A withdrawal on either recipient takes precedence over an earlier choice. A correction backed by the original evidence has no five-minute cutoff.
 5. Locate/create the shop-scoped `Customer` and `CustomerPhone`, update current consent without modifying `whatsappNoContact`/`CUSTOMER_STOP`, append one immutable `WhatsAppConsentEvidence`, commit and acknowledge. Duplicate event returns its original revision and sequence.
 
 No billing/plan/feature query, recovery creation, checkout scan, Redis/BullMQ event, Meta call or outbound message occurs in this API operation. Background must check current entitlement, consent and STOP before any subsequent recovery or outbound message. Database uniqueness, advisory locks, revision ordering and STOP precedence remain enforced.

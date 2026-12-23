@@ -417,6 +417,119 @@ test(
       );
       assert.equal((await evidence(shop.id)).length, 4);
 
+      const checkoutGrant = captured(
+        shop.domain,
+        "checkout-choice",
+        "GRANT",
+        tick(),
+        "447400123466",
+      );
+      await service.record(principal, checkoutGrant);
+      clock = new Date(clock.getTime() + 15 * 60_000);
+      const correction = {
+        ...checkoutGrant,
+        eventId: "checkout-phone-corrected",
+        canonicalPhone: "447400123467",
+        continuedFromEventId: checkoutGrant.eventId,
+      };
+      await assert.rejects(
+        () =>
+          service.record(principal, {
+            ...checkoutGrant,
+            eventId: "standalone-stale-grant",
+            canonicalPhone: correction.canonicalPhone,
+          }),
+        rejected("stale_consent_action"),
+      );
+      await assert.rejects(
+        () => service.record(otherPrincipal, correction),
+        rejected("invalid_consent_continuation"),
+      );
+      await assert.rejects(
+        () =>
+          service.record(principal, {
+            ...correction,
+            disclosure: {
+              ...checkoutGrant.disclosure!,
+              text: "Changed disclosure",
+            },
+          }),
+        rejected("invalid_consent_continuation"),
+      );
+      assert.equal(
+        (await service.record(principal, correction)).status,
+        "recorded",
+      );
+      assert.equal(
+        (await current(shop.id, correction.canonicalPhone))[0]
+          ?.whatsappConsentDecision,
+        "GRANTED",
+      );
+
+      const withdrawnPhone = "447400123468";
+      await service.record(
+        principal,
+        captured(
+          shop.domain,
+          "later-target-withdrawal",
+          "REVOKE",
+          tick(),
+          withdrawnPhone,
+        ),
+      );
+      await assert.rejects(
+        () =>
+          service.record(principal, {
+            ...correction,
+            eventId: "correction-to-withdrawn-target",
+            canonicalPhone: withdrawnPhone,
+          }),
+        rejected("stale_consent_action"),
+      );
+      assert.equal(
+        (await current(shop.id, withdrawnPhone))[0]?.whatsappConsentDecision,
+        "REVOKED",
+      );
+
+      await service.record(
+        principal,
+        captured(
+          shop.domain,
+          "later-source-withdrawal",
+          "REVOKE",
+          tick(),
+          checkoutGrant.canonicalPhone,
+        ),
+      );
+      await assert.rejects(
+        () =>
+          service.record(principal, {
+            ...correction,
+            eventId: "correction-after-source-withdrawal",
+            canonicalPhone: "447400123469",
+          }),
+        rejected("inactive_consent_continuation"),
+      );
+      await service.record(
+        principal,
+        captured(
+          shop.domain,
+          "later-corrected-withdrawal",
+          "REVOKE",
+          tick(),
+          correction.canonicalPhone,
+        ),
+      );
+      assert.equal(
+        (await service.record(principal, correction)).status,
+        "duplicate",
+      );
+      assert.equal(
+        (await current(shop.id, correction.canonicalPhone))[0]
+          ?.whatsappConsentDecision,
+        "REVOKED",
+      );
+
       // Credential rotation and revocation must be reverified inside the transaction.
       await db.wooCommerceInstallation.update({
         where: { id: installed.id },

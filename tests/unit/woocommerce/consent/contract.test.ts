@@ -88,6 +88,15 @@ test("old v1 requests, checkout attestations, browser identity and duplicate pho
     rejected(broken);
 });
 
+test("only a grant can continue an earlier, distinct grant event", () => {
+  const continued = consentEvent({ continuedFromEventId: "previous-grant" });
+  assert.deepEqual(parseWooConsentEvent(continued), continued);
+  rejected({ ...continued, continuedFromEventId: null });
+  rejected({ ...continued, continuedFromEventId: "malformed/id" });
+  rejected({ ...continued, continuedFromEventId: continued.eventId });
+  rejected({ ...continued, decision: "REVOKE", disclosure: null });
+});
+
 test("localized disclosure wording is preserved without URL/name/keyword matching", () => {
   const grant = consentEvent();
   for (const [version, locale, text] of [
