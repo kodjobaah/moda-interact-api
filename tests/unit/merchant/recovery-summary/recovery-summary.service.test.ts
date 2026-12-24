@@ -59,7 +59,6 @@ function mockDb(
     revokedAt: installation?.revokedAt ?? null,
     merchantRecoveryDelayMinutes: settings?.recoveryDelayMinutes ?? null,
     merchantRecoveryOfferMode: settings?.recoveryOfferMode ?? null,
-    merchantFixedDiscountId: settings?.fixedShopifyDiscountId ?? null,
     merchantFollowUpEnabled: settings?.followUpEnabled ?? null,
     merchantFollowUpDelayMinutes: settings?.followUpDelayMinutes ?? null,
     overrideId: override ? "override_1" : null,

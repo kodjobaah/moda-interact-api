@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { parseEffectiveRecoveryPolicy } from "@modainteract/moda-interact-shared/recovery-policy";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
 import {
+  parseRecoveryPolicyValues,
   RecoveryPolicyConflictError,
   RecoveryPolicyIntegrityError,
   type MerchantRecoveryPolicyResponse,
@@ -16,7 +16,6 @@ type Settings = Prisma.ShopSettingsGetPayload<{
   select: {
     recoveryDelayMinutes: true;
     recoveryOfferMode: true;
-    fixedShopifyDiscountId: true;
     followUpEnabled: true;
     followUpDelayMinutes: true;
     notifyOnInitialRecoveryOutreach: true;
@@ -27,7 +26,6 @@ type Override = Prisma.ShopRecoveryPolicyOverrideGetPayload<{
   select: {
     recoveryDelayMinutes: true;
     recoveryOfferMode: true;
-    fixedShopifyDiscountId: true;
     followUpEnabled: true;
     followUpDelayMinutes: true;
     expiresAt: true;
@@ -102,25 +100,14 @@ async function assertCurrentShop(
 
 function policyValues(
   source: Settings | Override | typeof UNCONFIGURED_RECOVERY_POLICY,
-  origin: "MERCHANT" | "ADMIN_OVERRIDE",
 ): RecoveryPolicyValues {
   try {
-    const policy = parseEffectiveRecoveryPolicy({
-      recoveryDelayMinutes: source.recoveryDelayMinutes,
-      recoveryOfferMode: source.recoveryOfferMode,
-      fixedShopifyDiscountId: source.fixedShopifyDiscountId,
-      followUpEnabled: source.followUpEnabled,
+    return parseRecoveryPolicyValues({
+      ...source,
       followUpDelayMinutes: source.followUpEnabled
         ? source.followUpDelayMinutes
         : null,
-      source: origin,
     });
-    return {
-      recoveryDelayMinutes: policy.recoveryDelayMinutes,
-      recoveryOfferMode: policy.recoveryOfferMode,
-      followUpEnabled: policy.followUpEnabled,
-      followUpDelayMinutes: policy.followUpDelayMinutes,
-    };
   } catch {
     throw new RecoveryPolicyIntegrityError();
   }
@@ -137,7 +124,6 @@ async function projection(
     select: {
       recoveryDelayMinutes: true,
       recoveryOfferMode: true,
-      fixedShopifyDiscountId: true,
       followUpEnabled: true,
       followUpDelayMinutes: true,
       expiresAt: true,
@@ -150,14 +136,8 @@ async function projection(
   return {
     schemaVersion: 2,
     revision: settings?.updatedAt.toISOString() ?? "UNCONFIGURED",
-    merchant: policyValues(
-      settings ?? UNCONFIGURED_RECOVERY_POLICY,
-      "MERCHANT",
-    ),
-    effective: policyValues(
-      active ?? settings ?? UNCONFIGURED_RECOVERY_POLICY,
-      active ? "ADMIN_OVERRIDE" : "MERCHANT",
-    ),
+    merchant: policyValues(settings ?? UNCONFIGURED_RECOVERY_POLICY),
+    effective: policyValues(active ?? settings ?? UNCONFIGURED_RECOVERY_POLICY),
     source: active ? "ADMIN_OVERRIDE" : "MERCHANT",
     overrideActive: Boolean(active),
     offerSelectionAvailable: false,
@@ -173,7 +153,6 @@ function matches(
   const current = settings ?? UNCONFIGURED_RECOVERY_POLICY;
   return (
     current.recoveryOfferMode === "NONE" &&
-    current.fixedShopifyDiscountId === null &&
     current.recoveryDelayMinutes === update.recoveryDelayMinutes &&
     current.followUpEnabled === update.followUpEnabled &&
     (current.followUpEnabled ? current.followUpDelayMinutes : null) ===
@@ -201,7 +180,6 @@ export class MerchantRecoveryPolicyService {
           select: {
             recoveryDelayMinutes: true,
             recoveryOfferMode: true,
-            fixedShopifyDiscountId: true,
             followUpEnabled: true,
             followUpDelayMinutes: true,
             notifyOnInitialRecoveryOutreach: true,
@@ -226,19 +204,13 @@ export class MerchantRecoveryPolicyService {
           select: {
             recoveryDelayMinutes: true,
             recoveryOfferMode: true,
-            fixedShopifyDiscountId: true,
             followUpEnabled: true,
             followUpDelayMinutes: true,
             notifyOnInitialRecoveryOutreach: true,
             updatedAt: true,
           },
         });
-        // Never retain or mutate a historical Shopify discount selection on Woo.
-        if (
-          current &&
-          (current.recoveryOfferMode !== "NONE" ||
-            current.fixedShopifyDiscountId !== null)
-        ) {
+        if (current && current.recoveryOfferMode !== "NONE") {
           throw new RecoveryPolicyConflictError("recovery_offer_unsupported");
         }
         if (matches(current, input))
@@ -271,7 +243,6 @@ export class MerchantRecoveryPolicyService {
                 shopId: principal.shopId,
                 onboardingCompleted: shop.onboardingCompleted,
                 recoveryOfferMode: "NONE",
-                fixedShopifyDiscountId: null,
                 ...data,
               },
             });

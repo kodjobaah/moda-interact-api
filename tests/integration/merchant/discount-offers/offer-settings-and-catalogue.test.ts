@@ -72,7 +72,6 @@ test(
         data: {
           shopId: shop.id,
           recoveryOfferMode: "FIXED",
-          fixedShopifyDiscountId: coupon.id,
         },
       });
       const admin = await db.platformAdmin.create({
@@ -527,7 +526,6 @@ test(
         data: {
           shopId: shop.id,
           recoveryOfferMode: "FIXED",
-          fixedShopifyDiscountId: coupon.id,
         },
       });
       const initialSettings = await db.shopSettings.findUniqueOrThrow({
@@ -698,7 +696,6 @@ test(
         data: {
           shopId: shop.id,
           recoveryOfferMode: "FIXED",
-          fixedShopifyDiscountId: coupon.id,
         },
       });
       // Use the actual DATABASE-003 authorisation lifecycle. A FAILED attempt
