@@ -24,6 +24,10 @@ import {
 } from "./projection.js";
 import { readPromotions, type PromotionReadOptions } from "./read.js";
 
+// Keep some of the WooCommerce client's 10-second request window for auth and transport.
+const PROMOTION_READ_TIMEOUT_MS = 8_000;
+const PROMOTION_READ_MAX_WAIT_MS = 1_000;
+
 /** Owns only merchant promotion selection, never grant consumption or credit allocation. */
 export class MerchantPromotionsService {
   constructor(
@@ -31,17 +35,39 @@ export class MerchantPromotionsService {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  read(
+  async read(
     principal: WooInstallationPrincipal,
     options: PromotionReadOptions,
   ): Promise<PromotionReadResponse> {
-    return this.database.$transaction(
-      async (tx) => {
-        const context = await requirePromotionMerchant(tx, principal, false);
-        return readPromotions(tx, context, options, this.now());
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-    );
+    const startedAt = performance.now();
+    const readSnapshot = (timeout: number) =>
+      this.database.$transaction(
+        async (tx) => {
+          const context = await requirePromotionMerchant(tx, principal, false);
+          return readPromotions(tx, context, options, this.now());
+        },
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+          maxWait: PROMOTION_READ_MAX_WAIT_MS,
+          timeout,
+        },
+      );
+
+    try {
+      return await readSnapshot(PROMOTION_READ_TIMEOUT_MS);
+    } catch (error) {
+      const remaining = Math.floor(
+        PROMOTION_READ_TIMEOUT_MS - (performance.now() - startedAt),
+      );
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2028" &&
+        remaining >= 1_000
+      ) {
+        return readSnapshot(remaining);
+      }
+      throw error;
+    }
   }
 
   async select(

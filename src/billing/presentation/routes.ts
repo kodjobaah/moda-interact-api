@@ -55,6 +55,7 @@ export function createBillingReadRoutes({
           const billing = await billingReadService.read(
             principal,
             new Date(now()),
+            request.headers["x-moda-billing-checkout-actions"] === "1",
           );
           if (!isBillingPresentationResponse(billing))
             throw new BillingPresentationError("billing_integrity_invalid");

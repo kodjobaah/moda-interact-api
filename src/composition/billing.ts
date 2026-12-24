@@ -17,6 +17,10 @@ import {
   StripeBillingClient,
 } from "../billing/stripe/client.js";
 import { createStripeBillingWebhookRoute } from "../billing/stripe/webhook-route.js";
+import {
+  createStripeTopUpCheckoutRoute,
+  StripeTopUpCheckoutService,
+} from "../billing/stripe/top-up-checkout.js";
 import type { ApiPlatformConfigurationReader } from "../platform-configuration/service.js";
 import {
   resolveWooBillingConfiguration,
@@ -77,6 +81,16 @@ export function createBillingRoutes(options: {
               platformConfiguration.requireStripeBillingConfiguration(),
             logger,
           }),
+          createStripeTopUpCheckoutRoute(
+            authenticator,
+            new StripeTopUpCheckoutService(
+              prisma,
+              async () =>
+                new StripeBillingClient(
+                  await platformConfiguration.requireStripeBillingConfiguration(),
+                ),
+            ),
+          ),
         ]
       : []),
     createWooPurchaseHistoryRoute({

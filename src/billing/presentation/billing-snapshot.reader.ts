@@ -318,6 +318,7 @@ const purchaseSelect = {
       state: true,
       recoveryCreditPurchaseId: true,
       merchantPricingUsageEventId: true,
+      providerReference: true,
       merchantPricingUsageEvent: {
         select: {
           id: true,

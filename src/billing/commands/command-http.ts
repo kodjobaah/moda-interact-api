@@ -68,6 +68,9 @@ export async function parseRecurringPlanRequest(
 
 export async function parseRecoveryCreditPurchaseRequest(
   request: IncomingMessage,
+  key:
+    | "merchantPricingUsageEventId"
+    | "purchaseId" = "merchantPricingUsageEventId",
 ): Promise<string> {
   const contentType = singleHeader(request, "content-type");
   const contentEncoding = singleHeader(request, "content-encoding");
@@ -104,13 +107,13 @@ export async function parseRecoveryCreditPurchaseRequest(
   const body = value as Record<string, unknown>;
   if (
     Object.keys(body).length !== 1 ||
-    Object.keys(body)[0] !== "merchantPricingUsageEventId" ||
-    typeof body.merchantPricingUsageEventId !== "string" ||
-    body.merchantPricingUsageEventId.length < 1 ||
-    body.merchantPricingUsageEventId.length > 128
+    Object.keys(body)[0] !== key ||
+    typeof body[key] !== "string" ||
+    body[key].length < 1 ||
+    body[key].length > 128
   )
     throw new HttpFailure(400, "invalid_request");
-  return body.merchantPricingUsageEventId;
+  return body[key];
 }
 
 export function requestHasBody(request: IncomingMessage): boolean {
