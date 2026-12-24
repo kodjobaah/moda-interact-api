@@ -89,7 +89,6 @@ test(
         where: { shopId: persistedShopId },
       });
       assert.equal(row.recoveryOfferMode, "NONE");
-      assert.equal(row.fixedShopifyDiscountId, null);
       assert.equal(row.recoveryDelayMinutes, 45);
       assert.equal(row.followUpEnabled, true);
       assert.equal(row.followUpDelayMinutes, 50);
@@ -158,7 +157,7 @@ test(
           updatedByPlatformAdminId: admin.id,
           recoveryDelayMinutes: 90,
           recoveryOfferMode: "NONE",
-          fixedShopifyDiscountId: null,
+          fixedDiscountId: null,
           followUpEnabled: false,
           followUpDelayMinutes: null,
         },

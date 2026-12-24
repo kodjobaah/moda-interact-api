@@ -18,7 +18,6 @@ const principal: WooInstallationPrincipal = {
 const defaultPolicy: Policy = {
   recoveryDelayMinutes: 30,
   recoveryOfferMode: "NONE",
-  fixedShopifyDiscountId: null,
   followUpEnabled: false,
   followUpDelayMinutes: null,
   notifyOnInitialRecoveryOutreach: false,
@@ -35,7 +34,6 @@ const update: RecoveryPolicyUpdate = {
 type Policy = {
   recoveryDelayMinutes: number;
   recoveryOfferMode: "NONE" | "FIXED" | "AI_BEST_APPLICABLE";
-  fixedShopifyDiscountId: string | null;
   followUpEnabled: boolean;
   followUpDelayMinutes: number | null;
   notifyOnInitialRecoveryOutreach: boolean;
@@ -187,7 +185,6 @@ test("first update creates only merchant settings with NONE and no Shopify disco
   assert.equal(result.notifyOnInitialRecoveryOutreach, true);
   assert.equal(result.revision, now.toISOString());
   assert.equal(state.current()?.recoveryOfferMode, "NONE");
-  assert.equal(state.current()?.fixedShopifyDiscountId, null);
   assert.equal(state.current()?.notifyOnInitialRecoveryOutreach, true);
   assert.deepEqual(
     state.calls.filter((call) => call.startsWith("settings-")),
@@ -306,7 +303,6 @@ test("GET does not conceal historical provider-specific mode; PUT fails closed",
     settings: {
       ...defaultPolicy,
       recoveryOfferMode: "FIXED",
-      fixedShopifyDiscountId: "shopify_1",
       id: "s",
       shopId: principal.shopId,
       onboardingCompleted: true,

@@ -153,7 +153,6 @@ test(
           firstSet,
           "FIXED winner must not contain any part of the AI set",
         );
-        assert.equal(settings.fixedShopifyDiscountId, firstSet[0]);
       } else {
         assert.equal(settings.recoveryOfferMode, "AI_BEST_APPLICABLE");
         assert.deepEqual(
@@ -161,7 +160,6 @@ test(
           secondSet,
           "AI winner must not contain any part of the FIXED set",
         );
-        assert.equal(settings.fixedShopifyDiscountId, null);
       }
     } finally {
       if (shopId)
@@ -274,8 +272,8 @@ test(
           await db.shopSettings.findUniqueOrThrow({
             where: { shopId: f.shopId },
           })
-        ).fixedShopifyDiscountId,
-        coupon.id,
+        ).recoveryOfferMode,
+        "FIXED",
       );
     } finally {
       if (shopId)

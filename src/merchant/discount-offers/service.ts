@@ -283,7 +283,6 @@ export class MerchantDiscountOffersService {
             where: { shopId: principal.shopId },
             select: {
               recoveryOfferMode: true,
-              fixedShopifyDiscountId: true,
               updatedAt: true,
             },
           });
@@ -309,11 +308,8 @@ export class MerchantDiscountOffersService {
             select: { id: true },
           });
           const existingIds = currentlySelected.map((x) => x.id).sort();
-          const anchor =
-            update.recoveryOfferMode === "FIXED" ? (selected[0] ?? null) : null;
           if (
             settings?.recoveryOfferMode === update.recoveryOfferMode &&
-            settings.fixedShopifyDiscountId === anchor &&
             JSON.stringify(existingIds) === JSON.stringify(selected)
           ) {
             return this.projection(tx, principal.shopId, catalogue);
@@ -355,12 +351,10 @@ export class MerchantDiscountOffersService {
               where: { shopId: principal.shopId },
               data: {
                 recoveryOfferMode: update.recoveryOfferMode,
-                fixedShopifyDiscountId: anchor,
                 updatedAt: timestamp,
               },
               select: {
                 recoveryOfferMode: true,
-                fixedShopifyDiscountId: true,
                 updatedAt: true,
               },
             });
@@ -370,12 +364,10 @@ export class MerchantDiscountOffersService {
                 shopId: principal.shopId,
                 onboardingCompleted: shop.onboardingCompleted,
                 recoveryOfferMode: update.recoveryOfferMode,
-                fixedShopifyDiscountId: anchor,
                 updatedAt: timestamp,
               },
               select: {
                 recoveryOfferMode: true,
-                fixedShopifyDiscountId: true,
                 updatedAt: true,
               },
             });
@@ -410,7 +402,6 @@ export class MerchantDiscountOffersService {
     } | null,
     settings?: {
       recoveryOfferMode: string;
-      fixedShopifyDiscountId: string | null;
       updatedAt: Date;
     } | null,
   ) {
@@ -420,7 +411,6 @@ export class MerchantDiscountOffersService {
             where: { shopId },
             select: {
               recoveryOfferMode: true,
-              fixedShopifyDiscountId: true,
               updatedAt: true,
             },
           })

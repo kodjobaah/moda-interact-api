@@ -128,7 +128,6 @@ test(
           shopId: woo.id,
           recoveryDelayMinutes: 75,
           recoveryOfferMode: "AI_BEST_APPLICABLE",
-          fixedShopifyDiscountId: null,
           followUpEnabled: false,
           followUpDelayMinutes: null,
           reason: "ARCH-036 API merchant isolation regression",
@@ -155,7 +154,6 @@ test(
           where: { shopId: woo.id },
           select: {
             recoveryOfferMode: true,
-            fixedShopifyDiscountId: true,
             recoveryDelayMinutes: true,
             followUpEnabled: true,
             followUpDelayMinutes: true,
@@ -264,7 +262,7 @@ test(
       const settings = await db.shopSettings.findUniqueOrThrow({
         where: { shopId: woo.id },
       });
-      assert.equal(settings.fixedShopifyDiscountId, [one.id, two.id].sort()[0]);
+      assert.equal(settings.recoveryOfferMode, "FIXED");
       assert.equal(settings.recoveryDelayMinutes, 30);
       // Existing recovery delay/follow-up fields are independent of coupon configuration.
       // Set them through the existing database model; no recovery-policy route exists
@@ -285,8 +283,8 @@ test(
       });
       assert.equal(
         (await db.shopSettings.findUniqueOrThrow({ where: { shopId: woo.id } }))
-          .fixedShopifyDiscountId,
-        null,
+          .recoveryOfferMode,
+        "AI_BEST_APPLICABLE",
       );
       assert.equal(cleared.merchant.selectedDiscountIds.length, 2);
       const retained = await db.shopSettings.findUniqueOrThrow({
@@ -360,8 +358,8 @@ test(
       assert.deepEqual(repeated.merchant.selectedDiscountIds, [one.id]);
       assert.equal(
         (await db.shopSettings.findUniqueOrThrow({ where: { shopId: woo.id } }))
-          .fixedShopifyDiscountId,
-        one.id,
+          .recoveryOfferMode,
+        "FIXED",
       );
       // Provider outage does not lock the merchant configuration Save either.
       await db.shopifyDiscountCatalogue.update({
@@ -378,8 +376,8 @@ test(
       });
       assert.equal(
         (await db.shopSettings.findUniqueOrThrow({ where: { shopId: woo.id } }))
-          .fixedShopifyDiscountId,
-        null,
+          .recoveryOfferMode,
+        "NONE",
       );
       assert.equal(
         (await db.shopifyDiscount.findUniqueOrThrow({ where: { id: one.id } }))
@@ -456,8 +454,8 @@ test(
       );
       assert.equal(
         (await db.shopSettings.findUnique({ where: { shopId: shopify.id } }))
-          ?.fixedShopifyDiscountId ?? null,
-        null,
+          ?.recoveryOfferMode ?? "NONE",
+        "NONE",
       );
     } finally {
       for (const id of ids)

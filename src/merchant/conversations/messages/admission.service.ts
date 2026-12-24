@@ -310,11 +310,11 @@ export class MerchantConversationMessageAdmissionService {
             // initial attempt remain locked while the claim and command commit.
             await tx.$executeRaw`INSERT INTO "commerce"."RecoveryOutreachAttempt"
             ("id","checkoutRecoveryId","recipient","sequence","trigger","status",
-             "configuredOfferMode","fixedShopifyDiscountId","offerSnapshot","createdAt","updatedAt")
+             "configuredOfferMode","fixedDiscountId","offerSnapshot","createdAt","updatedAt")
             SELECT ${randomUUID()}, a."checkoutRecoveryId", a."recipient",2,
               'NO_RESPONSE_FOLLOW_UP'::"commerce"."RecoveryOutreachTrigger",
               'PENDING'::"commerce"."RecoveryOutreachStatus",
-              a."configuredOfferMode",a."fixedShopifyDiscountId",a."offerSnapshot",${now},${now}
+              a."configuredOfferMode",a."fixedDiscountId",a."offerSnapshot",${now},${now}
             FROM "commerce"."RecoveryOutreachAttempt" a WHERE a."id"=${initial.id}
             ON CONFLICT ("checkoutRecoveryId","sequence") DO NOTHING`;
             const sequenceTwo = await tx.$queryRaw<

@@ -1,4 +1,4 @@
-import { parseEffectiveRecoveryPolicy } from "@modainteract/moda-interact-shared/recovery-policy";
+import { RecoveryOfferModeSchema } from "@modainteract/moda-interact-shared/recovery-policy";
 
 export const MERCHANT_RECOVERY_POLICY_ROUTE_PATH =
   "/v1/merchant/recovery-policy";
@@ -111,6 +111,36 @@ export function parseRecoveryPolicyUpdate(
   };
 }
 
+export function parseRecoveryPolicyValues(input: {
+  recoveryDelayMinutes: unknown;
+  recoveryOfferMode: unknown;
+  followUpEnabled: unknown;
+  followUpDelayMinutes: unknown;
+}): RecoveryPolicyValues {
+  const { recoveryDelayMinutes, followUpEnabled, followUpDelayMinutes } = input;
+  if (
+    typeof recoveryDelayMinutes !== "number" ||
+    !Number.isInteger(recoveryDelayMinutes) ||
+    recoveryDelayMinutes < 0 ||
+    recoveryDelayMinutes > 10080 ||
+    typeof followUpEnabled !== "boolean" ||
+    (followUpEnabled
+      ? typeof followUpDelayMinutes !== "number" ||
+        !Number.isInteger(followUpDelayMinutes) ||
+        followUpDelayMinutes < 1 ||
+        followUpDelayMinutes > 10080
+      : followUpDelayMinutes !== null)
+  ) {
+    throw new RecoveryPolicyIntegrityError();
+  }
+  return {
+    recoveryDelayMinutes,
+    recoveryOfferMode: RecoveryOfferModeSchema.parse(input.recoveryOfferMode),
+    followUpEnabled,
+    followUpDelayMinutes: followUpDelayMinutes as number | null,
+  };
+}
+
 /** Validate the exact outgoing DTO; never pass arbitrary DB/provider fields to the merchant browser. */
 export function isRecoveryPolicyResponse(
   input: unknown,
@@ -154,13 +184,11 @@ export function isRecoveryPolicyResponse(
     )
       return false;
     try {
-      parseEffectiveRecoveryPolicy({
-        ...policy,
-        fixedShopifyDiscountId:
-          policy.recoveryOfferMode === "FIXED"
-            ? "validated-without-exposing-provider-id"
-            : null,
-        source: field === "effective" ? value.source : "MERCHANT",
+      parseRecoveryPolicyValues({
+        recoveryDelayMinutes: policy.recoveryDelayMinutes,
+        recoveryOfferMode: policy.recoveryOfferMode,
+        followUpEnabled: policy.followUpEnabled,
+        followUpDelayMinutes: policy.followUpDelayMinutes,
       });
     } catch {
       return false;

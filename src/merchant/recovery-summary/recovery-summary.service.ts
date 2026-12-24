@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { parseEffectiveRecoveryPolicy } from "@modainteract/moda-interact-shared/recovery-policy";
+import { parseRecoveryPolicyValues } from "../recovery-policy/contract.js";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
 
 // Match the live Background RecoveryPolicyService fallback for shops without
@@ -7,7 +7,6 @@ import type { WooInstallationPrincipal } from "../../auth/woo-installation/princ
 export const UNCONFIGURED_RECOVERY_POLICY = {
   recoveryDelayMinutes: 30,
   recoveryOfferMode: "NONE" as const,
-  fixedShopifyDiscountId: null,
   followUpEnabled: false,
   followUpDelayMinutes: null,
   source: "MERCHANT" as const,
@@ -38,13 +37,11 @@ interface RecoverySummaryRow {
   revokedAt: Date | null;
   merchantRecoveryDelayMinutes: number | null;
   merchantRecoveryOfferMode: string | null;
-  merchantFixedDiscountId: string | null;
   merchantFollowUpEnabled: boolean | null;
   merchantFollowUpDelayMinutes: number | null;
   overrideId: string | null;
   overrideRecoveryDelayMinutes: number | null;
   overrideRecoveryOfferMode: string | null;
-  overrideFixedDiscountId: string | null;
   overrideFollowUpEnabled: boolean | null;
   overrideFollowUpDelayMinutes: number | null;
   overrideExpiresAt: Date | null;
@@ -72,13 +69,11 @@ export class MerchantRecoverySummaryService {
         i."credentialVersion", i."status" AS "installationStatus", i."revokedAt",
         settings."recoveryDelayMinutes" AS "merchantRecoveryDelayMinutes",
         settings."recoveryOfferMode" AS "merchantRecoveryOfferMode",
-        settings."fixedShopifyDiscountId" AS "merchantFixedDiscountId",
         settings."followUpEnabled" AS "merchantFollowUpEnabled",
         settings."followUpDelayMinutes" AS "merchantFollowUpDelayMinutes",
         override."id" AS "overrideId",
         override."recoveryDelayMinutes" AS "overrideRecoveryDelayMinutes",
         override."recoveryOfferMode" AS "overrideRecoveryOfferMode",
-        override."fixedShopifyDiscountId" AS "overrideFixedDiscountId",
         override."followUpEnabled" AS "overrideFollowUpEnabled",
         override."followUpDelayMinutes" AS "overrideFollowUpDelayMinutes",
         override."expiresAt" AS "overrideExpiresAt"
@@ -113,7 +108,6 @@ export class MerchantRecoverySummaryService {
         : {
             recoveryDelayMinutes: row.merchantRecoveryDelayMinutes,
             recoveryOfferMode: row.merchantRecoveryOfferMode,
-            fixedShopifyDiscountId: row.merchantFixedDiscountId,
             followUpEnabled: row.merchantFollowUpEnabled,
             followUpDelayMinutes: row.merchantFollowUpDelayMinutes,
           };
@@ -123,7 +117,6 @@ export class MerchantRecoverySummaryService {
         : {
             recoveryDelayMinutes: row.overrideRecoveryDelayMinutes,
             recoveryOfferMode: row.overrideRecoveryOfferMode,
-            fixedShopifyDiscountId: row.overrideFixedDiscountId,
             followUpEnabled: row.overrideFollowUpEnabled,
             followUpDelayMinutes: row.overrideFollowUpDelayMinutes,
             expiresAt: row.overrideExpiresAt,
@@ -135,17 +128,15 @@ export class MerchantRecoverySummaryService {
     const source = activeOverride ?? merchant;
     let effective;
     try {
-      effective = parseEffectiveRecoveryPolicy(
+      effective = parseRecoveryPolicyValues(
         source
           ? {
               recoveryDelayMinutes: source.recoveryDelayMinutes,
               recoveryOfferMode: source.recoveryOfferMode,
-              fixedShopifyDiscountId: source.fixedShopifyDiscountId,
               followUpEnabled: source.followUpEnabled,
               followUpDelayMinutes: source.followUpEnabled
                 ? source.followUpDelayMinutes
                 : null,
-              source: activeOverride ? "ADMIN_OVERRIDE" : "MERCHANT",
             }
           : UNCONFIGURED_RECOVERY_POLICY,
       );
@@ -159,7 +150,7 @@ export class MerchantRecoverySummaryService {
       recoveryOfferMode: effective.recoveryOfferMode,
       followUpEnabled: effective.followUpEnabled,
       followUpDelayMinutes: effective.followUpDelayMinutes,
-      source: effective.source,
+      source: activeOverride ? "ADMIN_OVERRIDE" : "MERCHANT",
     };
   }
 }

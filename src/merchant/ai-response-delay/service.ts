@@ -164,7 +164,6 @@ export class MerchantAiResponseDelayService {
                 onboardingCompleted: shop.onboardingCompleted,
                 recoveryDelayMinutes: 30,
                 recoveryOfferMode: "NONE",
-                fixedShopifyDiscountId: null,
                 followUpEnabled: false,
                 followUpDelayMinutes: null,
                 notifyOnInitialRecoveryOutreach: false,
