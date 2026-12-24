@@ -102,17 +102,20 @@ export function isBillingPresentationResponse(
   )
     return false;
 
+  const topUpKeys = [
+    "configured",
+    "purchaseEligible",
+    "offers",
+    "latestPurchase",
+    "unresolvedPurchases",
+  ];
   if (
-    !hasExactKeys(response.topUps, [
-      "configured",
-      "purchaseEligible",
-      "offers",
-      "latestPurchase",
-      "unresolvedPurchases",
-    ])
+    !hasExactKeys(response.topUps, topUpKeys) &&
+    !hasExactKeys(response.topUps, [...topUpKeys, "stripeCheckoutPurchaseIds"])
   )
     return false;
   const topUps = record(response.topUps);
+  const checkoutIds = topUps.stripeCheckoutPurchaseIds;
   return (
     typeof topUps.configured === "boolean" &&
     typeof topUps.purchaseEligible === "boolean" &&
@@ -120,7 +123,11 @@ export function isBillingPresentationResponse(
     topUps.offers.every(isTopUpOffer) &&
     (topUps.latestPurchase === null || isPurchase(topUps.latestPurchase)) &&
     Array.isArray(topUps.unresolvedPurchases) &&
-    topUps.unresolvedPurchases.every(isPurchase)
+    topUps.unresolvedPurchases.every(isPurchase) &&
+    (checkoutIds === undefined ||
+      (Array.isArray(checkoutIds) &&
+        checkoutIds.length <= 100 &&
+        checkoutIds.every((id) => boundedString(id, 128))))
   );
 }
 

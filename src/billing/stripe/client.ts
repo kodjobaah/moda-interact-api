@@ -125,6 +125,21 @@ export class StripeBillingClient {
     return result;
   }
 
+  async expireCheckout(
+    reference: string,
+    operationId: string,
+  ): Promise<StripeObject> {
+    if (!isStripeCheckoutId(reference)) throw invalidStripeResponse();
+    const result = await this.post(
+      `/checkout/sessions/${reference}/expire`,
+      {},
+      `moda:${operationId}:expire-checkout`,
+    );
+    if (result.id !== reference || result.livemode !== this.liveMode)
+      throw invalidStripeResponse();
+    return result;
+  }
+
   async retrieveSubscription(id: unknown): Promise<StripeObject> {
     return this.call(`/subscriptions/${stripeId(id, "sub")}`);
   }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Prisma } from "@prisma/client";
 import type { WooInstallationPrincipal } from "../../../../src/auth/woo-installation/principal.js";
 import {
   BillingPresentationError,
@@ -13,7 +14,7 @@ const principal: WooInstallationPrincipal = {
   credentialVersion: 1,
 };
 
-function makeService(row: unknown) {
+function makeService(row: unknown, shopReadErrors: Error[] = []) {
   const calls: unknown[] = [];
   const service = new BillingPresentationReadService({
     $transaction: async (
@@ -25,6 +26,8 @@ function makeService(row: unknown) {
         shop: {
           findUnique: async (query: unknown) => {
             calls.push(query);
+            const error = shopReadErrors.shift();
+            if (error) throw error;
             return row;
           },
         },
@@ -72,6 +75,33 @@ test("billing read anchors its only Shop lookup to the authenticated principal",
       onboardingCompleted: true,
     },
   });
+});
+
+test("billing read restarts a lost Prisma transaction only once", async () => {
+  const transactionLost = new Prisma.PrismaClientKnownRequestError(
+    "Transaction API error: Transaction not found.",
+    { code: "P2028", clientVersion: "test" },
+  );
+  const recovered = makeService(activeShop(), [transactionLost]);
+  assert.equal(
+    (await recovered.service.read(principal)).experienceState,
+    "BILLING_ATTENTION",
+  );
+  assert.deepEqual(recovered.calls[2], {
+    options: {
+      isolationLevel: "RepeatableRead",
+      maxWait: 1_000,
+      timeout: 6_000,
+    },
+  });
+  assert.deepEqual(recovered.calls[3], recovered.calls[1]);
+
+  const exhausted = makeService(activeShop(), [
+    transactionLost,
+    transactionLost,
+  ]);
+  await assert.rejects(exhausted.service.read(principal), transactionLost);
+  assert.equal(exhausted.calls.length, 4);
 });
 
 test("billing read fails closed for Shop mismatches and incomplete onboarding", async () => {
@@ -314,6 +344,7 @@ test("one unresolved top-up purchase disables only its own predefined bundle", a
       state: "AWAITING_CONFIRMATION",
       recoveryCreditPurchaseId: "purchase_1",
       merchantPricingUsageEventId: "usage_bronze",
+      providerReference: "cs_test_bronze",
       merchantPricingUsageEvent: {
         id: "usage_bronze",
         adminLabel: "Bronze",
@@ -344,6 +375,15 @@ test("one unresolved top-up purchase disables only its own predefined bundle", a
   );
   assert.equal(JSON.stringify(response).includes("internal_free"), false);
   assert.equal(JSON.stringify(response).includes("providerReference"), false);
+  assert.equal(response.topUps.stripeCheckoutPurchaseIds, undefined);
+  const checkoutPresentation = await service.read(principal, new Date(), true);
+  assert.deepEqual(checkoutPresentation.topUps.stripeCheckoutPurchaseIds, [
+    "purchase_1",
+  ]);
+  assert.equal(
+    JSON.stringify(checkoutPresentation).includes("cs_test_bronze"),
+    false,
+  );
 });
 
 test("a FAILED one-time operation remains historical but does not block its bundle", async () => {

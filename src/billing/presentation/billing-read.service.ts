@@ -1,10 +1,12 @@
 import {
   BillingOperationKind,
   BillingPlanKind,
+  Prisma,
   type PrismaClient,
 } from "@prisma/client";
 import type { WooInstallationPrincipal } from "../../auth/woo-installation/principal.js";
 import { BillingSnapshotReader } from "./billing-snapshot.reader.js";
+import { isStripeCheckoutId } from "../stripe/client.js";
 import {
   BillingPresentationError,
   type BillingPresentationResponse,
@@ -30,16 +32,34 @@ export class BillingPresentationReadService {
   async read(
     principal: WooInstallationPrincipal,
     now = new Date(),
+    includeCheckoutActions = false,
   ): Promise<BillingPresentationResponse> {
-    return this.database.$transaction(
-      (transaction) =>
-        readBillingSnapshot(
-          new BillingSnapshotReader(transaction, principal.shopId),
-          principal,
-          now,
-        ),
-      { isolationLevel: "RepeatableRead" },
-    );
+    const read = (transaction: Prisma.TransactionClient) =>
+      readBillingSnapshot(
+        new BillingSnapshotReader(transaction, principal.shopId),
+        principal,
+        now,
+        includeCheckoutActions,
+      );
+    try {
+      return await this.database.$transaction(read, {
+        isolationLevel: "RepeatableRead",
+      });
+    } catch (error) {
+      if (
+        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+        error.code !== "P2028"
+      ) {
+        throw error;
+      }
+      // Restart the read-only snapshot once. Both attempts fit within the
+      // WooCommerce billing client's 15-second request budget under normal I/O.
+      return this.database.$transaction(read, {
+        isolationLevel: "RepeatableRead",
+        maxWait: 1_000,
+        timeout: 6_000,
+      });
+    }
   }
 }
 
@@ -47,6 +67,7 @@ async function readBillingSnapshot(
   reader: BillingSnapshotReader,
   principal: WooInstallationPrincipal,
   now: Date,
+  includeCheckoutActions: boolean,
 ): Promise<BillingPresentationResponse> {
   const shop = await reader.readShop();
   validateShop(shop, principal);
@@ -121,7 +142,7 @@ async function readBillingSnapshot(
     confirmedCancellation,
   );
 
-  return projectBillingPresentation(
+  const presentation = projectBillingPresentation(
     {
       shop,
       core,
@@ -133,4 +154,20 @@ async function readBillingSnapshot(
     },
     now,
   );
+  if (includeCheckoutActions) {
+    const unresolved = new Set(
+      presentation.topUps.unresolvedPurchases.map(({ id }) => id),
+    );
+    presentation.topUps.stripeCheckoutPurchaseIds =
+      core.requestedPurchases.flatMap((purchase) => {
+        const operation = purchase.billingOperation;
+        return unresolved.has(purchase.id) &&
+          (operation?.state === "AWAITING_CONFIRMATION" ||
+            operation?.state === "OUTCOME_UNKNOWN") &&
+          isStripeCheckoutId(operation.providerReference)
+          ? [purchase.id]
+          : [];
+      });
+  }
+  return presentation;
 }

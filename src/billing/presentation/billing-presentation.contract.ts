@@ -79,6 +79,7 @@ export interface BillingPresentationResponse {
     purchased: PurchasedBalance;
   };
   topUps: {
+    stripeCheckoutPurchaseIds?: string[];
     configured: boolean;
     purchaseEligible: boolean;
     offers: Array<{

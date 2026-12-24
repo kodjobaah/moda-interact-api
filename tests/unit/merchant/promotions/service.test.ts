@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Prisma } from "@prisma/client";
 import { PromotionDomainError } from "../../../../src/merchant/promotions/contract.js";
 import { promotionRevision } from "../../../../src/merchant/promotions/context.js";
 import { MerchantPromotionsService } from "../../../../src/merchant/promotions/service.js";
@@ -56,7 +57,10 @@ function fakePersistence(firstPaidCycle: boolean | null = null) {
               firstPaidCycle !== null && id !== "campaign-foreign"
                 ? period.planId
                 : null,
-            translations: [{ locale: "en", merchantTitle: id }],
+            translations: [{ locale: "en", merchantTitle: id }] as {
+              locale: string;
+              merchantTitle: string;
+            }[],
           },
         ] as const,
     ),
@@ -84,30 +88,28 @@ function fakePersistence(firstPaidCycle: boolean | null = null) {
     updatedAt: Date;
     promotionalCreditGrantId: string;
   } | null = null;
+  const shop = {
+    id: shopId,
+    domain: principal.canonicalSiteUrl,
+    platform: "WOOCOMMERCE",
+    shopifyShopId: null,
+    status: "ACTIVE",
+  };
+  const installation = {
+    id: principal.installationId,
+    shopId,
+    canonicalSiteUrl: principal.canonicalSiteUrl,
+    status: "ACTIVE",
+    credentialVersion: 1,
+    revokedAt: null,
+  };
   const models = {
-    $queryRaw: async (query: { strings: string[] }) => {
-      if (query.strings.join(" ").includes('"WooCommerceInstallation"')) {
-        return [
-          {
-            id: principal.installationId,
-            shopId,
-            canonicalSiteUrl: principal.canonicalSiteUrl,
-            status: "ACTIVE",
-            credentialVersion: 1,
-            revokedAt: null,
-          },
-        ];
-      }
-      return [
-        {
-          id: shopId,
-          domain: principal.canonicalSiteUrl,
-          platform: "WOOCOMMERCE",
-          shopifyShopId: null,
-          status: "ACTIVE",
-        },
-      ];
-    },
+    $queryRaw: async (query: { strings: string[] }) =>
+      query.strings.join(" ").includes('"WooCommerceInstallation"')
+        ? [installation]
+        : [shop],
+    shop: { findUnique: async () => shop },
+    wooCommerceInstallation: { findUnique: async () => installation },
     subscription: {
       findUnique: async () => ({
         id: context.subscriptionId,
@@ -181,8 +183,17 @@ function fakePersistence(firstPaidCycle: boolean | null = null) {
     promotionCampaign: {
       findUnique: async (input: { where: { id: string } }) =>
         campaigns.get(input.where.id) ?? null,
+      count: async () => 0,
     },
     promotionalCreditGrant: {
+      count: async () => grants.size,
+      findMany: async () =>
+        [...grants.values()].map((grant) => ({
+          ...grant,
+          firstUsedAt: null,
+          billingPeriod: grant.billingPeriodId === period.id ? period : null,
+          campaign: { ...campaigns.get(grant.campaignId), events: [] },
+        })),
       upsert: async (input: {
         where: { campaignId_shopId: { campaignId: string } };
         create: { quantity: number; billingPeriodId?: string };
@@ -224,14 +235,27 @@ function fakePersistence(firstPaidCycle: boolean | null = null) {
       },
     },
   };
+  const readFailures: Error[] = [];
+  let readAttempts = 0;
   const db = {
-    $transaction: async (fn: (tx: typeof models) => Promise<unknown>) =>
-      fn(models),
+    $transaction: async (
+      fn: (tx: typeof models) => Promise<unknown>,
+      options: { isolationLevel: string },
+    ) => {
+      if (options.isolationLevel === "RepeatableRead") {
+        readAttempts += 1;
+        const error = readFailures.shift();
+        if (error) throw error;
+      }
+      return fn(models);
+    },
   };
   return {
     service: new MerchantPromotionsService(db as never, () => now),
     campaigns,
     grants,
+    readFailures,
+    readAttempts: () => readAttempts,
     revision: () =>
       promotionRevision(
         context,
@@ -357,4 +381,43 @@ test("the Woo Starter claim uses the first paid period and a retry cannot replen
       error.code === "promotion_not_eligible",
   );
   assert.equal(renewed.grants.size, 0);
+});
+
+test("the Woo promotions read recovers a saved Starter selection and its localized history after a lost transaction", async () => {
+  const fixture = fakePersistence(true);
+  const campaignId = "campaign-a";
+  const campaign = fixture.campaigns.get(campaignId)!;
+  fixture.campaigns.set(campaignId, {
+    ...campaign,
+    translations: [
+      ...campaign.translations,
+      { locale: "de", merchantTitle: "5 Bonusguthaben für Starter" },
+    ],
+  });
+  await fixture.service.select(principal, {
+    campaignId,
+    expectedRevision: fixture.revision(),
+  });
+  fixture.readFailures.push(
+    new Prisma.PrismaClientKnownRequestError("Transaction not found", {
+      code: "P2028",
+      clientVersion: "test",
+    }),
+  );
+
+  const page = await fixture.service.read(principal, {
+    offerPage: 1,
+    historyPage: 1,
+    locale: "de",
+  });
+
+  assert.equal(fixture.readAttempts(), 2);
+  assert.equal(page.selection?.campaignId, campaignId);
+  assert.equal(page.selection?.merchantTitle, "5 Bonusguthaben für Starter");
+  assert.equal(page.selection?.remainingQuantity, 5);
+  assert.equal(
+    page.history.entries[0]?.campaignTitle,
+    page.selection?.merchantTitle,
+  );
+  assert.equal(fixture.grants.get(campaignId)?.selectionCount, 1);
 });
