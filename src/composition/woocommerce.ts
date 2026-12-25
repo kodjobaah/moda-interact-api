@@ -24,6 +24,7 @@ import { createWooConsentStatusRoute } from "../woocommerce/consent-status/route
 import { WooConsentStatusService } from "../woocommerce/consent-status/service.js";
 import { WooConsentService } from "../woocommerce/consent/service.js";
 import type { RecordWooCheckoutChoice } from "../woocommerce/consent/checkout-choice.js";
+import { createWooConsentPhoneDiagnostics } from "../woocommerce/consent/phone-diagnostics.js";
 import { createWooShopBrandRoute } from "../woocommerce/shop-brand/routes.js";
 import { WooShopBrandService } from "../woocommerce/shop-brand/service.js";
 import { createWooRecoverySelectionRoute } from "../woocommerce/recovery-selection/routes.js";
@@ -55,6 +56,10 @@ export function createWooRoutes(options: {
 } {
   const { prisma, config, authenticator, logger, platformConfiguration } =
     options;
+  const phoneDiagnostics = createWooConsentPhoneDiagnostics(
+    config.wooConsentPhoneLogShopId,
+    config.environment,
+  );
   const installation = createWooInstallationRoutes({
     mode: config.woocommerceConnectionMode,
     connectionService: new WooInstallationConnectionService(
@@ -138,6 +143,7 @@ export function createWooRoutes(options: {
     consent: createWooConsentRoute({
       authenticator,
       service: new WooConsentService(prisma),
+      phoneDiagnostics,
       ...(options.recordCheckoutChoice
         ? { recordCheckoutChoice: options.recordCheckoutChoice }
         : {}),
@@ -146,6 +152,7 @@ export function createWooRoutes(options: {
     consentStatus: createWooConsentStatusRoute({
       authenticator,
       service: new WooConsentStatusService(prisma),
+      phoneDiagnostics,
       logger,
     }),
     shopBrand: createWooShopBrandRoute({

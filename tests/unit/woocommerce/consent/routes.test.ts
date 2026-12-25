@@ -6,6 +6,7 @@ import { createWooConsentRoute } from "../../../../src/woocommerce/consent/route
 import { WooUnauthenticatedError } from "../../../../src/auth/woo-installation/authenticator.js";
 import { consentEvent } from "../../../fixtures/woocommerce/consent/event.js";
 import type { WooCheckoutChoice } from "../../../../src/woocommerce/consent/checkout-choice.js";
+import { createWooConsentPhoneDiagnostics } from "../../../../src/woocommerce/consent/phone-diagnostics.js";
 import {
   WOO_CONSENT_PATH,
   type WooConsentEvent,
@@ -64,9 +65,15 @@ test("checkout checkbox observations leave the recipient consent ledger alone", 
     explicitUncheck: false,
   };
   const observed: WooCheckoutChoice[] = [];
+  const diagnosticLines: string[] = [];
   const deps = {
     authenticator: { authenticate: async () => principal },
     logger,
+    phoneDiagnostics: createWooConsentPhoneDiagnostics(
+      principal.shopId,
+      "test",
+      (line) => diagnosticLines.push(line),
+    ),
     service: {
       record: async () =>
         assert.fail("observations do not change phone consent"),
@@ -94,6 +101,19 @@ test("checkout checkbox observations leave the recipient consent ledger alone", 
     400,
   );
   assert.equal(observed.length, 1);
+  assert.equal(diagnosticLines.length, 1);
+  const diagnostic = JSON.parse(diagnosticLines[0]!);
+  assert.equal(diagnostic.event, "woocommerce.consent.phone_diagnostic");
+  assert.deepEqual(diagnostic.data, {
+    shopId: principal.shopId,
+    phone: `+${choice.canonicalPhone}`,
+    stage: "checkout_observation",
+    checkoutKey: choice.checkoutKey,
+    requestId: choice.requestId,
+    occurredAt: choice.occurredAt,
+    checked: false,
+    explicitUncheck: false,
+  });
 });
 
 test("consent POST authenticates before processing and sends no-store only after commit", async () => {
@@ -190,9 +210,15 @@ test("revoked credentials, DB outage and malformed extra fields fail closed", as
 
 test("v2 six-field POST uses the same authenticated route and echoes v2 in the acknowledgement", async () => {
   const accepted: string[] = [];
+  const diagnosticLines: string[] = [];
   const deps = {
     authenticator: { authenticate: async () => principal },
     logger,
+    phoneDiagnostics: createWooConsentPhoneDiagnostics(
+      principal.shopId,
+      "test",
+      (line) => diagnosticLines.push(line),
+    ),
     service: {
       record: async (_principal: typeof principal, event: WooConsentEvent) => {
         accepted.push(event.eventId);
@@ -211,6 +237,16 @@ test("v2 six-field POST uses the same authenticated route and echoes v2 in the a
   assert.equal(reply.json.schemaVersion, "woo.whatsapp-consent.v2");
   assert.equal(reply.cache, "no-store");
   assert.deepEqual(accepted, ["woo-optin-001"]);
+  assert.equal(diagnosticLines.length, 1);
+  assert.deepEqual(JSON.parse(diagnosticLines[0]!).data, {
+    shopId: principal.shopId,
+    phone: `+${consentEvent().canonicalPhone}`,
+    stage: "consent_write",
+    occurredAt: consentEvent().occurredAt,
+    decision: "GRANT",
+    outcome: "recorded",
+    continued: false,
+  });
   assert.equal(
     (await requestRoute(deps, { ...consentEvent(), customerId: "other" }))
       .status,
@@ -226,4 +262,40 @@ test("v2 six-field POST uses the same authenticated route and echoes v2 in the a
     ).status,
     400,
   );
+  const continued = consentEvent({
+    eventId: "woo-optin-002",
+    continuedFromEventId: consentEvent().eventId,
+    canonicalPhone: "447400123457",
+  });
+  assert.equal((await requestRoute(deps, continued)).status, 200);
+  assert.equal(diagnosticLines.length, 2);
+  assert.deepEqual(JSON.parse(diagnosticLines[1]!).data, {
+    shopId: principal.shopId,
+    phone: `+${continued.canonicalPhone}`,
+    stage: "consent_write",
+    occurredAt: continued.occurredAt,
+    decision: "GRANT",
+    outcome: "recorded",
+    continued: true,
+  });
+});
+
+test("full recipient diagnostics require an enabled shop match", () => {
+  const lines: string[] = [];
+  const emit = (line: string) => lines.push(line);
+  const diagnostic = {
+    stage: "consent_status" as const,
+    canonicalPhone: consentEvent().canonicalPhone,
+    outcome: "CONFIRMED_GRANTED" as const,
+  };
+
+  createWooConsentPhoneDiagnostics(undefined, "test", emit)(
+    principal.shopId,
+    diagnostic,
+  );
+  createWooConsentPhoneDiagnostics("another-shop", "test", emit)(
+    principal.shopId,
+    diagnostic,
+  );
+  assert.deepEqual(lines, []);
 });

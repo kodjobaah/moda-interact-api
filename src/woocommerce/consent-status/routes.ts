@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { performance } from "node:perf_hooks";
 import type { StructuredLogger } from "@modainteract/moda-interact-shared/logging";
+import type { WooConsentPhoneDiagnostics } from "../consent/phone-diagnostics.js";
 import type { WooInstallationAuthenticator } from "../../auth/woo-installation/authenticator.js";
 import { WooUnauthenticatedError } from "../../auth/woo-installation/authenticator.js";
 import { sendNoStoreJson } from "../../http/response.js";
@@ -83,6 +84,7 @@ function safeCause(cause: unknown, privateValues: readonly string[]): unknown {
 export function createWooConsentStatusRoute(options: {
   authenticator: Pick<WooInstallationAuthenticator, "authenticate">;
   service: Pick<WooConsentStatusService, "read">;
+  phoneDiagnostics?: WooConsentPhoneDiagnostics;
   logger: StructuredLogger;
 }) {
   return {
@@ -134,6 +136,11 @@ export function createWooConsentStatusRoute(options: {
           "woocommerce.consent_status.read",
           logContext(result.state, 200),
         );
+        options.phoneDiagnostics?.(principal.shopId, {
+          stage: "consent_status",
+          canonicalPhone: probe.canonicalPhone,
+          outcome: result.state,
+        });
         sendNoStoreJson(response, 200, result);
       } catch (error) {
         if (error instanceof WooUnauthenticatedError) {

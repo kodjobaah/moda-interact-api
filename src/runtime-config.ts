@@ -15,6 +15,7 @@ export interface RuntimeConfig {
   deploymentEnvironment?: string;
   readinessTimeoutMs: number;
   woocommerceConnectionMode: "public" | "local-development";
+  wooConsentPhoneLogShopId?: string;
   wooBilling: WooBillingTarget | null;
   /** Startup reads only the public routing origin; never Commerce key material. */
   wooRestReadPublicOrigin?: string | null;
@@ -75,6 +76,8 @@ export function loadRuntimeConfig(
   }
 
   const wooBilling = loadWooBillingConfig(environment);
+  const wooConsentPhoneLogShopId =
+    environment.MODA_WOO_CONSENT_PHONE_LOG_SHOP_ID?.trim();
   const wooRestReadPublicOrigin = loadWooRestReadPublicOrigin(
     environment,
     connectionMode,
@@ -88,6 +91,7 @@ export function loadRuntimeConfig(
     ...(deploymentEnvironment ? { deploymentEnvironment } : {}),
     readinessTimeoutMs: READINESS_TIMEOUT_MS,
     woocommerceConnectionMode: connectionMode,
+    ...(wooConsentPhoneLogShopId ? { wooConsentPhoneLogShopId } : {}),
     wooBilling,
     wooRestReadPublicOrigin,
   };

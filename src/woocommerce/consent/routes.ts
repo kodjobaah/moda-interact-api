@@ -6,6 +6,7 @@ import { sendNoStoreJson } from "../../http/response.js";
 import { WooConsentHttpError, WOO_CONSENT_PATH } from "./contract.js";
 import { readWooConsentRequest } from "./request.js";
 import type { WooConsentService } from "./service.js";
+import type { WooConsentPhoneDiagnostics } from "./phone-diagnostics.js";
 import {
   WOO_CHECKOUT_CHOICE_VERSION,
   type RecordWooCheckoutChoice,
@@ -15,6 +16,7 @@ export function createWooConsentRoute(options: {
   authenticator: Pick<WooInstallationAuthenticator, "authenticate">;
   service: Pick<WooConsentService, "record">;
   recordCheckoutChoice?: RecordWooCheckoutChoice;
+  phoneDiagnostics?: WooConsentPhoneDiagnostics;
   logger: StructuredLogger;
 }) {
   return {
@@ -39,6 +41,15 @@ export function createWooConsentRoute(options: {
             checked: event.checked,
             explicitUncheck: event.explicitUncheck,
           });
+          options.phoneDiagnostics?.(principal.shopId, {
+            stage: "checkout_observation",
+            canonicalPhone: event.canonicalPhone,
+            checkoutKey: event.checkoutKey,
+            requestId: event.requestId,
+            occurredAt: event.occurredAt,
+            checked: event.checked,
+            explicitUncheck: event.explicitUncheck,
+          });
           sendNoStoreJson(response, 200, {
             schemaVersion: event.schemaVersion,
             status: "recorded",
@@ -50,6 +61,14 @@ export function createWooConsentRoute(options: {
           shopId: principal.shopId,
           outcome: result.status,
           decision: result.decision,
+        });
+        options.phoneDiagnostics?.(principal.shopId, {
+          stage: "consent_write",
+          canonicalPhone: event.canonicalPhone,
+          occurredAt: event.occurredAt,
+          decision: result.decision,
+          outcome: result.status,
+          continued: event.continuedFromEventId !== undefined,
         });
         // Only the completed PostgreSQL commit is acknowledged; never a queue receipt.
         sendNoStoreJson(response, 200, result);
