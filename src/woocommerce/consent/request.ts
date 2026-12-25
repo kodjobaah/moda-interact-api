@@ -6,6 +6,10 @@ import {
   parseWooConsentEvent,
   WooConsentHttpError,
 } from "./contract.js";
+import {
+  parseWooCheckoutChoice,
+  WOO_CHECKOUT_CHOICE_VERSION,
+} from "./checkout-choice.js";
 
 /** Authenticate before reading the body; limit decoded data and reject duplicate headers. */
 export async function readWooConsentRequest(request: IncomingMessage) {
@@ -36,7 +40,16 @@ export async function readWooConsentRequest(request: IncomingMessage) {
   );
   if (!bytes.length) throw new WooConsentHttpError(400, "invalid_request");
   try {
-    return parseWooConsentEvent(decodeStrictJsonBody(bytes));
+    const value = decodeStrictJsonBody(bytes);
+    if (
+      value &&
+      typeof value === "object" &&
+      "schemaVersion" in value &&
+      value.schemaVersion === WOO_CHECKOUT_CHOICE_VERSION
+    ) {
+      return parseWooCheckoutChoice(value);
+    }
+    return parseWooConsentEvent(value);
   } catch (error) {
     if (error instanceof WooConsentHttpError) throw error;
     throw new WooConsentHttpError(400, "invalid_request");

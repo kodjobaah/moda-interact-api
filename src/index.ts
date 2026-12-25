@@ -32,7 +32,9 @@ async function main(): Promise<void> {
       process.env.REDIS_URL,
       logger,
     );
-    const activityQueues = createWooCheckoutRedisProducer(process.env.REDIS_URL);
+    const activityQueues = createWooCheckoutRedisProducer(
+      process.env.REDIS_URL,
+    );
     const merchant = createMerchantRoutes({
       prisma: database.prisma,
       authenticator,
@@ -57,6 +59,7 @@ async function main(): Promise<void> {
       platformConfiguration,
       checkoutPublisher: activityQueues.publisher,
       orderPublisher: activityQueues.orderPublisher,
+      recordCheckoutChoice: activityQueues.recordCheckoutChoice,
     });
     const handlers = composeApiRoutes({
       ...(woo.restRead ? { wooRestRead: woo.restRead } : {}),

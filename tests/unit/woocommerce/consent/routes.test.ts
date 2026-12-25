@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { createWooConsentRoute } from "../../../../src/woocommerce/consent/routes.js";
 import { WooUnauthenticatedError } from "../../../../src/auth/woo-installation/authenticator.js";
 import { consentEvent } from "../../../fixtures/woocommerce/consent/event.js";
+import type { WooCheckoutChoice } from "../../../../src/woocommerce/consent/checkout-choice.js";
 import {
   WOO_CONSENT_PATH,
   type WooConsentEvent,
@@ -51,6 +52,49 @@ const principal = {
   credentialVersion: 1,
 };
 const logger = { info() {}, warn() {}, error() {} } as never;
+
+test("checkout checkbox observations leave the recipient consent ledger alone", async () => {
+  const choice: WooCheckoutChoice = {
+    schemaVersion: "woo.checkout-consent.v1",
+    checkoutKey: "woo-checkout-1",
+    requestId: "moda-1",
+    canonicalPhone: "447400123456",
+    occurredAt: new Date().toISOString(),
+    checked: false,
+    explicitUncheck: false,
+  };
+  const observed: WooCheckoutChoice[] = [];
+  const deps = {
+    authenticator: { authenticate: async () => principal },
+    logger,
+    service: {
+      record: async () =>
+        assert.fail("observations do not change phone consent"),
+    },
+    recordCheckoutChoice: async (shopId: string, event: WooCheckoutChoice) => {
+      assert.equal(shopId, principal.shopId);
+      observed.push(event);
+    },
+  };
+  const result = await requestRoute(deps, choice);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.json, {
+    schemaVersion: "woo.checkout-consent.v1",
+    status: "recorded",
+  });
+  assert.deepEqual(observed, [choice]);
+  assert.equal(
+    (
+      await requestRoute(deps, {
+        ...choice,
+        checked: true,
+        explicitUncheck: true,
+      })
+    ).status,
+    400,
+  );
+  assert.equal(observed.length, 1);
+});
 
 test("consent POST authenticates before processing and sends no-store only after commit", async () => {
   let records = 0;

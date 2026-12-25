@@ -6,10 +6,15 @@ import { sendNoStoreJson } from "../../http/response.js";
 import { WooConsentHttpError, WOO_CONSENT_PATH } from "./contract.js";
 import { readWooConsentRequest } from "./request.js";
 import type { WooConsentService } from "./service.js";
+import {
+  WOO_CHECKOUT_CHOICE_VERSION,
+  type RecordWooCheckoutChoice,
+} from "./checkout-choice.js";
 
 export function createWooConsentRoute(options: {
   authenticator: Pick<WooInstallationAuthenticator, "authenticate">;
   service: Pick<WooConsentService, "record">;
+  recordCheckoutChoice?: RecordWooCheckoutChoice;
   logger: StructuredLogger;
 }) {
   return {
@@ -24,6 +29,22 @@ export function createWooConsentRoute(options: {
         const principal = await options.authenticator.authenticate(request);
         if (url.search) throw new WooConsentHttpError(400, "invalid_request");
         const event = await readWooConsentRequest(request);
+        if (event.schemaVersion === WOO_CHECKOUT_CHOICE_VERSION) {
+          if (!options.recordCheckoutChoice) {
+            throw new WooConsentHttpError(503, "checkout_consent_unavailable");
+          }
+          await options.recordCheckoutChoice(principal.shopId, event);
+          options.logger.info("woocommerce.checkout_consent.recorded", {
+            shopId: principal.shopId,
+            checked: event.checked,
+            explicitUncheck: event.explicitUncheck,
+          });
+          sendNoStoreJson(response, 200, {
+            schemaVersion: event.schemaVersion,
+            status: "recorded",
+          });
+          return true;
+        }
         const result = await options.service.record(principal, event);
         options.logger.info("woocommerce.consent.recorded", {
           shopId: principal.shopId,

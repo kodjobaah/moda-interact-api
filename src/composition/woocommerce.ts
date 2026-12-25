@@ -23,6 +23,7 @@ import { createWooConsentRoute } from "../woocommerce/consent/routes.js";
 import { createWooConsentStatusRoute } from "../woocommerce/consent-status/routes.js";
 import { WooConsentStatusService } from "../woocommerce/consent-status/service.js";
 import { WooConsentService } from "../woocommerce/consent/service.js";
+import type { RecordWooCheckoutChoice } from "../woocommerce/consent/checkout-choice.js";
 import { createWooShopBrandRoute } from "../woocommerce/shop-brand/routes.js";
 import { WooShopBrandService } from "../woocommerce/shop-brand/service.js";
 import { createWooRecoverySelectionRoute } from "../woocommerce/recovery-selection/routes.js";
@@ -40,6 +41,7 @@ export function createWooRoutes(options: {
   platformConfiguration?: ApiPlatformConfigurationReader;
   checkoutPublisher?: WooCheckoutPublisher;
   orderPublisher?: WooOrderPublisher;
+  recordCheckoutChoice?: RecordWooCheckoutChoice;
 }): {
   installation: ApiRouteHandler;
   billingWebhook: ApiRouteHandler;
@@ -136,6 +138,9 @@ export function createWooRoutes(options: {
     consent: createWooConsentRoute({
       authenticator,
       service: new WooConsentService(prisma),
+      ...(options.recordCheckoutChoice
+        ? { recordCheckoutChoice: options.recordCheckoutChoice }
+        : {}),
       logger,
     }),
     consentStatus: createWooConsentStatusRoute({
