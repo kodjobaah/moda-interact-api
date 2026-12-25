@@ -2,6 +2,10 @@ import { Queue } from "bullmq";
 import { Redis } from "ioredis";
 import type { ReadWooInitialDueTimes } from "../../merchant/recoveries/pending-initial-delivery.js";
 import {
+  storeWooCheckoutChoice,
+  type RecordWooCheckoutChoice,
+} from "../consent/checkout-choice.js";
+import {
   WOO_CHECKOUT_QUEUE,
   WOO_ORDER_QUEUE,
   type WooCheckoutJob,
@@ -20,6 +24,7 @@ import {
 export function createWooCheckoutRedisProducer(redisUrl: string | undefined): {
   publisher: WooCheckoutPublisher;
   orderPublisher: WooOrderPublisher;
+  recordCheckoutChoice: RecordWooCheckoutChoice;
   readWooInitialDueTimes: ReadWooInitialDueTimes;
   close(): Promise<void>;
 } {
@@ -116,6 +121,10 @@ export function createWooCheckoutRedisProducer(redisUrl: string | undefined): {
   return {
     publisher,
     orderPublisher,
+    async recordCheckoutChoice(shopId, choice) {
+      await requireReady();
+      await storeWooCheckoutChoice(connection(), shopId, choice);
+    },
     async readWooInitialDueTimes(jobIds) {
       if (jobIds.length === 0) return [];
       await requireReady();
