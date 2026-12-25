@@ -7,6 +7,7 @@ import {
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createWooConsentStatusRoute } from "../../../../src/woocommerce/consent-status/routes.js";
+import { createWooConsentPhoneDiagnostics } from "../../../../src/woocommerce/consent/phone-diagnostics.js";
 import { WooUnauthenticatedError } from "../../../../src/auth/woo-installation/authenticator.js";
 import {
   WOO_CONSENT_STATUS_PATH,
@@ -97,8 +98,9 @@ const deps = (
 test("authenticated status route returns exact bounded no-store status and emits domain diagnostics", async () => {
   logs.splice(0);
   let queryCalls = 0;
-  const result = await post(
-    deps(async (current, proof) => {
+  const diagnosticLines: string[] = [];
+  const result = await post({
+    ...deps(async (current, proof) => {
       queryCalls++;
       assert.deepEqual(current, principal);
       assert.deepEqual(proof, body);
@@ -107,7 +109,12 @@ test("authenticated status route returns exact bounded no-store status and emits
         state: "CONFIRMED_GRANTED",
       };
     }),
-  );
+    phoneDiagnostics: createWooConsentPhoneDiagnostics(
+      principal.shopId,
+      "test",
+      (line) => diagnosticLines.push(line),
+    ),
+  });
   assert.equal(result.status, 200);
   assert.deepEqual(result.body, {
     schemaVersion: WOO_CONSENT_STATUS_VERSION,
@@ -120,6 +127,13 @@ test("authenticated status route returns exact bounded no-store status and emits
   const record = JSON.stringify(logs);
   assert.equal(record.includes(body.canonicalPhone), false);
   assert.equal(record.includes(body.grantEventId), false);
+  assert.equal(diagnosticLines.length, 1);
+  assert.deepEqual(JSON.parse(diagnosticLines[0]!).data, {
+    shopId: principal.shopId,
+    phone: `+${body.canonicalPhone}`,
+    stage: "consent_status",
+    outcome: "CONFIRMED_GRANTED",
+  });
 });
 
 test("missing evidence uses exactly UNVERIFIED, not a 404 or a leaking reason", async () => {
