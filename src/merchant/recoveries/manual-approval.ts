@@ -5,6 +5,17 @@ import { latestCheckoutCycle } from "./checkout-cycle-list.js";
 type Database = Pick<PrismaClient, "$queryRaw">;
 const PAGE_SIZE = 25;
 
+const approvalCustomerFields = Prisma.sql`
+  , c.id AS "customerId"
+  , r."checkoutContactSnapshot"->>'firstName' AS "firstName"
+  , r."checkoutContactSnapshot"->>'lastName' AS "lastName"
+  , r."checkoutContactSnapshot"->>'email' AS email
+`;
+
+const approvalPhoneField = Prisma.sql`
+  , r."checkoutContactSnapshot"->>'phone' AS phone
+`;
+
 const capacityRetryEligible = Prisma.sql`
   EXISTS (
     SELECT 1 FROM "commerce"."RecoveryOutreachAttempt" a
@@ -45,8 +56,8 @@ export async function readManualApprovals(
     >`
       SELECT r.id, r."detectedAt", r."totalPrice"::text AS amount, r.currency, r."lineItems"
         ${groupCycles ? Prisma.sql`, r.generation AS cycle` : Prisma.empty}
-        ${includeCustomer ? Prisma.sql`, c.id AS "customerId", c."firstName", c."lastName", c.email` : Prisma.empty}
-        ${showPhone ? Prisma.sql`, c.phone` : Prisma.empty}
+        ${includeCustomer ? approvalCustomerFields : Prisma.empty}
+        ${showPhone ? approvalPhoneField : Prisma.empty}
       FROM "commerce"."CheckoutRecovery" r
       ${includeCustomer ? Prisma.sql`LEFT JOIN "commerce"."Customer" c
         ON c.id = r."customerId" AND c."shopId" = r."shopId"` : Prisma.empty}

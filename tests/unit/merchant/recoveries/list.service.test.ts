@@ -39,8 +39,8 @@ const recovery = {
   currency: "GBP",
   checkoutUrl: "https://woo.example?token=must-not-escape",
   checkoutToken: "private-checkout-token",
-  customer: {
-    shopId: "woo-shop",
+  customer: { shopId: "woo-shop" },
+  checkoutContactSnapshot: {
     firstName: "Ada",
     lastName: "Lovelace",
     email: "ada@example.invalid",
@@ -56,7 +56,12 @@ function makeService(
     rows?: unknown[];
     groupedRows?: { id: string; cycle: number }[];
     pendingRows?: { id: string; nextAttemptAt: Date; attemptsMade: number }[];
-    initialRows?: { recoveryId: string; attemptId: string; holdUntil: Date }[];
+    initialRows?: {
+      recoveryId: string;
+      attemptId: string;
+      holdUntil: Date;
+      manualApprovalGrantedAt?: Date | null;
+    }[];
     readInitialDueTimes?: (
       jobIds: readonly string[],
     ) => Promise<(number | null)[]>;
@@ -220,16 +225,18 @@ test("ongoing and full-name search retain tenant scopes for both count and page"
   assert.deepEqual(where.status, {
     in: ["DETECTED", "MESSAGE_SENT", "ENGAGED"],
   });
-  const matching = where.AND as Array<{
-    customer: { is: { shopId: string; OR: unknown[] } };
-  }>;
-  assert.equal(matching.length, 2);
-  assert.ok(
-    matching.every(
-      ({ customer }) =>
-        customer.is.shopId === principal.shopId && customer.is.OR.length === 3,
-    ),
-  );
+  assert.deepEqual(where.AND, [
+    { customer: { is: { shopId: principal.shopId } } },
+    ...["Ada", "Lovelace"].map((word) => ({
+      OR: ["firstName", "lastName", "email"].map((field) => ({
+        checkoutContactSnapshot: {
+          path: [field],
+          string_contains: word,
+          mode: "insensitive",
+        },
+      })),
+    })),
+  ]);
   assert.deepEqual(selection(calls, "page").where, where);
 });
 
@@ -403,6 +410,49 @@ test("only an opted-in pending list returns a first send delayed by recipient co
     reason: "RECIPIENT_COOLDOWN",
   });
 });
+
+for (const match of ["approval-specific", "legacy"] as const) {
+  test(`reads a manually approved Woo delivery from the ${match} delayed job`, async () => {
+    const manualApprovalGrantedAt = new Date("2026-10-11T19:25:00.000Z");
+    const holdUntil = new Date("2026-10-11T21:00:00.000Z");
+    const legacyId = wooInitialDeliveryJobId(recovery.id, "initial_123");
+    const dueAt = holdUntil.getTime() - 60_000;
+    const { service } = makeService({
+      initialRows: [
+        {
+          recoveryId: recovery.id,
+          attemptId: "initial_123",
+          holdUntil,
+          manualApprovalGrantedAt,
+        },
+      ],
+      rows: [{ ...recovery, status: "DETECTED" }],
+      total: 1,
+      async readInitialDueTimes(ids) {
+        assert.deepEqual(ids, [
+          `${legacyId}-${manualApprovalGrantedAt.getTime()}`,
+          legacyId,
+        ]);
+        return match === "approval-specific"
+          ? [dueAt, holdUntil.getTime()]
+          : [null, dueAt];
+      },
+    });
+
+    const page = await service.read(
+      principal,
+      new URLSearchParams("delivery=pending"),
+      false,
+      false,
+      true,
+    );
+    assert.deepEqual(page.items[0]?.pendingRetry, {
+      attemptsMade: 0,
+      nextAttemptAt: new Date(dueAt).toISOString(),
+      reason: "RECIPIENT_COOLDOWN",
+    });
+  });
+}
 
 test("first page advertises Next and does not request data beyond page size", async () => {
   const { service, calls } = makeService({ total: 51 });

@@ -4,10 +4,10 @@ import {
   merchantCheckoutHistory,
   merchantVisibleWooRecovery,
 } from "../merchant-visibility.js";
+import { readCheckoutContactSnapshot } from "../customer-display.js";
 import { resolveRecoveryTimeZone } from "../query.js";
 import {
   RecoveryDetailIntegrityError,
-  boundedText,
   recoveryValue,
   type RecoveryDetailSummary,
 } from "./contracts.js";
@@ -53,9 +53,8 @@ const recoverySelect = {
   engagedAt: true,
   completedAt: true,
   expiredAt: true,
-  customer: {
-    select: { shopId: true, firstName: true, lastName: true, email: true },
-  },
+  checkoutContactSnapshot: true,
+  customer: { select: { shopId: true } },
   conversation: {
     select: {
       id: true,
@@ -111,29 +110,6 @@ function storedInternationalPhone(
 ): string | null {
   if (!value || !/^\+?[1-9][0-9]{6,14}$/.test(value)) return null;
   return value.startsWith("+") ? value : `+${value}`;
-}
-
-async function readCustomerPhone(
-  tx: ReadTransaction,
-  recovery: Prisma.CheckoutRecoveryGetPayload<{
-    select: typeof recoverySelect;
-  }>,
-): Promise<string | null> {
-  const initial = recovery.outreachAttempts.find(
-    (attempt) => attempt.sequence === 1 && attempt.trigger === "INITIAL",
-  );
-  const recipient = storedInternationalPhone(initial?.recipient);
-  if (recipient || !recovery.customerId) return recipient;
-
-  const phones = await tx.customerPhone.findMany({
-    where: { customerId: recovery.customerId, endedAt: null },
-    select: { phone: true, whatsappCanonicalPhone: true },
-    take: 2,
-  });
-  if (phones.length !== 1) return null;
-  return storedInternationalPhone(
-    phones[0]?.whatsappCanonicalPhone ?? phones[0]?.phone,
-  );
 }
 
 export class MerchantRecoveryDetailService {
@@ -244,7 +220,15 @@ export class MerchantRecoveryDetailService {
         }),
       async ({ tx, owned, timeZone }) => {
         const now = new Date();
-        const [restriction, conversation, phone] = await Promise.all([
+        const { phone: snapshotPhone, ...contact } = readCheckoutContactSnapshot(
+          owned.checkoutContactSnapshot,
+        );
+        const initial = owned.outreachAttempts.find(
+          (attempt) => attempt.sequence === 1 && attempt.trigger === "INITIAL",
+        );
+        const phone =
+          storedInternationalPhone(initial?.recipient) ?? storedInternationalPhone(snapshotPhone);
+        const [restriction, conversation] = await Promise.all([
           tx.shopHumanMessagingRestriction.findUnique({
             where: { shopId: principal.shopId },
             select: { status: true },
@@ -260,9 +244,6 @@ export class MerchantRecoveryDetailService {
             owned.outreachAttempts,
             now,
           ),
-          includeCustomerPhone && owned.customer
-            ? readCustomerPhone(tx, owned)
-            : null,
         ]);
         const value = recoveryValue(owned.totalPrice, owned.currency);
         return {
@@ -275,7 +256,7 @@ export class MerchantRecoveryDetailService {
             : {}),
           ...(includeNativeCheckoutKey &&
           owned.customer &&
-          !owned.customer.email?.trim() &&
+          !contact.email &&
           /^[A-Za-z0-9][A-Za-z0-9._:~-]{0,127}$/.test(owned.checkoutToken)
             ? { nativeCheckoutKey: owned.checkoutToken }
             : {}),
@@ -285,9 +266,7 @@ export class MerchantRecoveryDetailService {
           ...humanMessagingProjection(restriction?.status ?? null),
           customer: owned.customer
             ? {
-                firstName: boundedText(owned.customer.firstName, 80),
-                lastName: boundedText(owned.customer.lastName, 80),
-                email: boundedText(owned.customer.email, 320),
+                ...contact,
                 ...(includeCustomerPhone ? { phone } : {}),
               }
             : null,

@@ -7,6 +7,83 @@ import { MerchantRecoveryListService } from "../../../../src/merchant/recoveries
 const databaseUrl = process.env.WOO_INSTALLATION_TEST_DATABASE_URL;
 
 test(
+  "Woo manual approval displays the recovery cycle's checkout contact",
+  { skip: !databaseUrl },
+  async () => {
+    assert.ok(databaseUrl);
+    const db = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
+    let shopId: string | undefined;
+    try {
+      const shop = await db.shop.create({
+        data: {
+          domain: `https://woo-${randomUUID()}.invalid`,
+          platform: "WOOCOMMERCE",
+          status: "ACTIVE",
+          manualRecoveryApproval: true,
+        },
+      });
+      shopId = shop.id;
+      const customer = await db.customer.create({
+        data: {
+          shopId,
+          firstName: "Dario",
+          email: "dario@example.invalid",
+          phone: "+447700900123",
+        },
+      });
+      const now = new Date("2026-12-25T16:31:04Z");
+      const baseRecovery = {
+        shopId,
+        customerId: customer.id,
+        lastExternalActivityAt: now,
+        manualApprovalRequestedAt: now,
+      };
+      const legacy = await db.checkoutRecovery.create({
+        data: { ...baseRecovery, checkoutToken: randomUUID() },
+      });
+      const current = await db.checkoutRecovery.create({
+        data: {
+          ...baseRecovery,
+          checkoutToken: randomUUID(),
+          checkoutContactSnapshot: {
+            firstName: "Henry",
+            lastName: "Test",
+            email: "henry@example.invalid",
+            phone: "+447700900456",
+          },
+        },
+      });
+      const service = new MerchantRecoveryListService(db);
+      const approvals = await service.manualApprovals(shopId, 1, true, true);
+      assert.deepEqual(
+        approvals?.items.find((item) => item.id === current.id)?.customer,
+        {
+          displayName: "Henry Test",
+          email: "henry@example.invalid",
+          phone: "+447700900456",
+        },
+      );
+      assert.deepEqual(
+        approvals?.items.find((item) => item.id === legacy.id)?.customer,
+        {
+          displayName: null,
+          email: null,
+          phone: null,
+        },
+      );
+      const noPhone = await service.manualApprovals(shopId, 1, true);
+      assert.deepEqual(
+        noPhone?.items.find((item) => item.id === current.id)?.customer,
+        { displayName: "Henry Test", email: "henry@example.invalid" },
+      );
+    } finally {
+      if (shopId) await db.shop.delete({ where: { id: shopId } });
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
   "ARCH-055 recovery list skips empty pages and distinguishes pre-send history from delivery",
   { skip: !databaseUrl },
   async () => {

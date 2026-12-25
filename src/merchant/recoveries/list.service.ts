@@ -11,7 +11,7 @@ import {
   merchantRecoveryWithFailedDelivery,
   merchantRecoveryWithSentMessage,
 } from "./merchant-visibility.js";
-import { projectRecoveryCustomer } from "./customer-display.js";
+import { projectRecoveryCustomer, readCheckoutContactSnapshot } from "./customer-display.js";
 import { readLatestCheckoutCyclePage } from "./checkout-cycle-list.js";
 import { readPendingDeliveryRetries } from "./pending-delivery.js";
 import {
@@ -40,9 +40,8 @@ const recoverySelect = {
   lastExternalActivityAt: true,
   totalPrice: true,
   currency: true,
-  customer: {
-    select: { shopId: true, firstName: true, lastName: true, email: true },
-  },
+  checkoutContactSnapshot: true,
+  customer: { select: { shopId: true } },
 } as const satisfies Prisma.CheckoutRecoverySelect;
 
 const recoveryCapacitySelect = {
@@ -89,7 +88,9 @@ function project(
       row.currency && /^[A-Z]{3}$/.test(row.currency.trim())
         ? row.currency.trim()
         : null,
-    customer: projectRecoveryCustomer(row.customer),
+    customer: row.customer
+      ? projectRecoveryCustomer(readCheckoutContactSnapshot(row.checkoutContactSnapshot))
+      : null,
   };
 }
 
@@ -123,22 +124,18 @@ function listWhere(
     conditions.push({ NOT: merchantRecoveryWithDeliveredOutreach(shopId) });
   }
   if (query.q) {
-    // Every customer predicate includes the same authenticated Shop, even for a broken legacy FK.
-    const terms: Prisma.CheckoutRecoveryWhereInput[] = query.q
-      .split(/\s+/u)
-      .map((word) => ({
-        customer: {
-          is: {
-            shopId,
-            OR: [
-              { firstName: { contains: word, mode: "insensitive" as const } },
-              { lastName: { contains: word, mode: "insensitive" as const } },
-              { email: { contains: word, mode: "insensitive" as const } },
-            ],
+    conditions.push({ customer: { is: { shopId } } });
+    for (const word of query.q.split(/\s+/u)) {
+      conditions.push({
+        OR: ["firstName", "lastName", "email"].map((key) => ({
+          checkoutContactSnapshot: {
+            path: [key],
+            string_contains: word,
+            mode: "insensitive",
           },
-        },
-      }));
-    conditions.push(...terms);
+        })),
+      });
+    }
   }
   if (conditions.length) where.AND = conditions;
   return where;

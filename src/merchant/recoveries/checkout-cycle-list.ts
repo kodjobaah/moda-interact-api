@@ -108,7 +108,11 @@ export async function readLatestCheckoutCyclePage(
             query.q.split(/\s+/u).map((word) => {
               // Keep the legacy Prisma contains/ILIKE search semantics.
               const pattern = `%${word}%`;
-              return Prisma.sql`(c."firstName" ILIKE ${pattern} OR c."lastName" ILIKE ${pattern} OR c.email ILIKE ${pattern})`;
+              return Prisma.sql`(
+                (r."checkoutContactSnapshot"->>'firstName') ILIKE ${pattern}
+                OR (r."checkoutContactSnapshot"->>'lastName') ILIKE ${pattern}
+                OR (r."checkoutContactSnapshot"->>'email') ILIKE ${pattern}
+              )`;
             }),
             " AND ",
           )}
