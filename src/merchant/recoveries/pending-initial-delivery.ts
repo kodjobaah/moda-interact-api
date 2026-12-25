@@ -8,9 +8,19 @@ export type ReadWooInitialDueTimes = (
   jobIds: readonly string[],
 ) => Promise<readonly (number | null)[]>;
 
-export function wooInitialDeliveryJobId(recoveryId: string, attemptId: string) {
+export function wooInitialDeliveryJobId(
+  recoveryId: string,
+  attemptId: string,
+  approvedAtMs?: number,
+) {
   // Matches the Background worker's woo-recovery-initial-v1 job identity.
-  return `woo-initial-${createHash("sha256").update(recoveryId).update("\0").update(attemptId).digest("hex")}`;
+  const digest = createHash("sha256")
+    .update(recoveryId)
+    .update("\0")
+    .update(attemptId)
+    .digest("hex");
+  const base = `woo-initial-${digest}`;
+  return approvedAtMs === undefined ? base : `${base}-${approvedAtMs}`;
 }
 
 /** Show an existing queue delay backed by recipient marketing failure evidence.
@@ -23,9 +33,15 @@ export async function readPendingInitialDeliveries(
   readDueTimes: ReadWooInitialDueTimes,
 ): Promise<Map<string, PendingDeliveryRetry>> {
   const candidates = await tx.$queryRaw<
-    { recoveryId: string; attemptId: string; holdUntil: Date }[]
+    {
+      recoveryId: string;
+      attemptId: string;
+      manualApprovalGrantedAt: Date | null;
+      holdUntil: Date;
+    }[]
   >(Prisma.sql`
-    SELECT r.id AS "recoveryId", initial.id AS "attemptId", MAX(GREATEST(
+    SELECT r.id AS "recoveryId", initial.id AS "attemptId",
+      r."manualApprovalGrantedAt", MAX(GREATEST(
       hold."notBeforeAt",
       GREATEST(failed."failedAt" AT TIME ZONE 'UTC', failed."providerDispatchAdmittedAt") +
         make_interval(mins => cfg."recoveryDeliveryMarketingRetryDelayMinutes")
@@ -70,13 +86,32 @@ export async function readPendingInitialDeliveries(
   `);
   const held = candidates.filter(({ holdUntil }) => holdUntil > now);
   if (held.length === 0) return new Map();
-  const dueTimes = await readDueTimes(
-    held.map(({ recoveryId, attemptId }) =>
-      wooInitialDeliveryJobId(recoveryId, attemptId),
-    ),
+  const jobs = held.flatMap(
+    ({ recoveryId, attemptId, holdUntil, manualApprovalGrantedAt }) => {
+      const target = { recoveryId, holdUntil };
+      const legacy = {
+        ...target,
+        id: wooInitialDeliveryJobId(recoveryId, attemptId),
+      };
+      if (!manualApprovalGrantedAt) return [legacy];
+
+      return [
+        {
+          ...target,
+          id: wooInitialDeliveryJobId(
+            recoveryId,
+            attemptId,
+            manualApprovalGrantedAt.getTime(),
+          ),
+        },
+        legacy,
+      ];
+    },
   );
+  const dueTimes = await readDueTimes(jobs.map(({ id }) => id));
   const deliveries = new Map<string, PendingDeliveryRetry>();
-  for (const [index, { recoveryId, holdUntil }] of held.entries()) {
+  for (const [index, { recoveryId, holdUntil }] of jobs.entries()) {
+    if (deliveries.has(recoveryId)) continue;
     const dueAt = dueTimes[index];
     if (
       typeof dueAt !== "number" ||

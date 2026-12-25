@@ -48,11 +48,12 @@ test("projects only the requested checkout customer's name and email in the same
   ]);
   assert.equal(Object.hasOwn(result!.items[0]!, "customerId"), false);
   assert.match(queries[1]!.sql, /c\."shopId" = r\."shopId"/);
-  assert.doesNotMatch(queries[1]!.sql, /c\.phone/);
+  assert.match(queries[1]!.sql, /"checkoutContactSnapshot"->>'firstName'/);
+  assert.doesNotMatch(queries[1]!.sql, /->>'phone'/);
   assert.equal(queries[1]!.values[0], "shop-1");
 });
 
-test("includes the saved customer phone for plugins that request it", async () => {
+test("includes the captured checkout phone for plugins that request it", async () => {
   const customer = {
     customerId: "customer-1",
     firstName: "Alex",
@@ -71,6 +72,6 @@ test("includes the saved customer phone for plugins that request it", async () =
     { displayName: "Alex Taylor", email: "alex@example.invalid", phone: null },
   ]);
   assert.equal(Object.hasOwn(result!.items[0]!, "phone"), false);
-  assert.match(queries[1]!.sql, /c\.phone/);
+  assert.match(queries[1]!.sql, /"checkoutContactSnapshot"->>'phone'/);
   assert.match(queries[1]!.sql, /c\."shopId" = r\."shopId"/);
 });

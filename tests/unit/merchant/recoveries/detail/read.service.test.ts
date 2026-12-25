@@ -49,8 +49,8 @@ const recovery = {
       platform: "WOOCOMMERCE",
     }),
   ],
-  customer: {
-    shopId: principal.shopId,
+  customer: { shopId: principal.shopId },
+  checkoutContactSnapshot: {
     firstName: "Ada",
     lastName: "Lovelace",
     email: "ada@example.test",
@@ -155,26 +155,27 @@ test("opted-in summaries prefer the recovery recipient over the current customer
   assert.equal(result?.customer?.phone, "+447700900001");
 });
 
-test("a recovery without outreach gets a captured phone only when the customer has one active number", async () => {
+test("a recovery without outreach displays the captured phone when available", async () => {
   const unsent = { ...recovery, outreachAttempts: [] };
   const phone = {
     phone: "+447700900002",
     whatsappCanonicalPhone: "447700900002",
   };
-  const unique = database({ recovery: unsent, phones: [phone] });
-  const ambiguous = database({
-    recovery: unsent,
-    phones: [phone, { phone: "+447700900003", whatsappCanonicalPhone: null }],
+  const captured = database({
+    recovery: {
+      ...unsent,
+      checkoutContactSnapshot: { ...recovery.checkoutContactSnapshot, phone: "+447700900003" },
+    },
+    phones: [phone],
   });
+  const legacy = database({ recovery: { ...unsent, checkoutContactSnapshot: null }, phones: [phone] });
   assert.equal(
-    (await unique.service.summary(principal, "rec_1", false, true))?.customer
-      ?.phone,
-    phone.phone,
+    (await captured.service.summary(principal, "rec_1", false, true))?.customer?.phone,
+    "+447700900003",
   );
-  assert.equal(
-    (await ambiguous.service.summary(principal, "rec_1", false, true))?.customer
-      ?.phone,
-    null,
+  assert.deepEqual(
+    (await legacy.service.summary(principal, "rec_1", false, true))?.customer,
+    { firstName: null, lastName: null, email: null, phone: null },
   );
 });
 
@@ -216,7 +217,7 @@ test("summary reads existing recovery only through same-shop predicate and repea
 
 test("only opted-in installations get the reference for a local lookup when the email is missing", async () => {
   const { service } = database({
-    recovery: { ...recovery, customer: { ...recovery.customer, email: null } },
+    recovery: { ...recovery, checkoutContactSnapshot: { ...recovery.checkoutContactSnapshot, email: null } },
   });
   assert.equal(
     (await service.summary(principal, "rec_1"))?.nativeCheckoutKey,
