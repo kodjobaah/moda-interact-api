@@ -21,11 +21,13 @@ const logger = createLogger({
 async function main(): Promise<void> {
   try {
     const config = loadRuntimeConfig(process.env);
+    const deploymentEnvironment =
+      config.deploymentEnvironment ?? config.environment;
     const database = createDatabase(config.databaseUrl);
     const authenticator = new WooInstallationAuthenticator(database.prisma);
     const platformConfiguration = createApiPlatformConfigurationReader({
       prisma: database.prisma,
-      environment: config.deploymentEnvironment ?? config.environment,
+      environment: deploymentEnvironment,
       logger,
     });
     const supportTranslations = new MerchantSupportTranslationDispatcher(
@@ -93,7 +95,7 @@ async function main(): Promise<void> {
     await runtime.start();
     closeTemplateRepair = startRecoveryTemplateAssignmentRepair({
       database: database.prisma,
-      environment: config.environment,
+      environment: deploymentEnvironment,
       logger,
     });
   } catch (error) {

@@ -56,6 +56,7 @@ export function createWooRoutes(options: {
 } {
   const { prisma, config, authenticator, logger, platformConfiguration } =
     options;
+  const deploymentEnvironment = config.deploymentEnvironment ?? config.environment;
   const phoneDiagnostics = createWooConsentPhoneDiagnostics(
     config.wooConsentPhoneLogShopId,
     config.environment,
@@ -69,10 +70,10 @@ export function createWooRoutes(options: {
     authenticator,
     recoveryTemplates: new WooRecoveryTemplateProvisioner({
       database: prisma,
-      environment: config.environment,
+      environment: deploymentEnvironment,
       logger,
       sender: createTransactionMessagingSenderFactory({
-        environment: config.environment,
+        environment: deploymentEnvironment,
         logger,
       }),
     }),
@@ -123,10 +124,7 @@ export function createWooRoutes(options: {
       : undefined;
   const activity = createWooCheckoutActivityRoute({
     authenticator,
-    recoveryUrlBlocked: createWooRecoveryUrlPolicy(
-      prisma,
-      config.deploymentEnvironment ?? config.environment,
-    ),
+    recoveryUrlBlocked: createWooRecoveryUrlPolicy(prisma, deploymentEnvironment),
     publisher: options.checkoutPublisher ?? {
       async publish() {
         throw new Error("woo_checkout_redis_unavailable");
