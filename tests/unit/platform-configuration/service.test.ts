@@ -495,7 +495,10 @@ test("sealed messaging sender reader returns only current trusted WABA identity"
   set("test", key, sealed("test", key, 1, sender));
   assert.equal(await service.readMessagingSenderWabaId(), "123456789000");
   assert.ok(queries.every((q) => q === "test:messaging.sender"));
-  const rotated = { ...sender, businessAccountId: "987654321000" };
+  const rotated = {
+    accessToken: sender.accessToken,
+    businessAccountId: "987654321000",
+  };
   set("test", key, sealed("test", key, 2, rotated), 2);
   assert.equal(await service.readMessagingSenderWabaId(), "987654321000");
   for (const bad of [

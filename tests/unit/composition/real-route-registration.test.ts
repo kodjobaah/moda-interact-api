@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
 import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import type { StructuredLogger } from "@modainteract/moda-interact-shared/logging";
@@ -13,6 +15,8 @@ import { composeApiRoutes } from "../../../src/composition/routes.js";
 import { createWooRoutes } from "../../../src/composition/woocommerce.js";
 import type { RuntimeConfig } from "../../../src/runtime-config.js";
 import { createApiRuntime } from "../../../src/server.js";
+import { WooInstallationConnectionService } from "../../../src/woocommerce/installation/connection-service.js";
+import { CONNECT_ROUTE_PATH } from "../../../src/woocommerce/installation/routes.js";
 
 // Instantiate the production factories, not a list of simulated route handlers.
 // Every protected request is denied before database/provider calls. A Prisma
@@ -239,4 +243,62 @@ test("real domain composition registers every authenticated route and retains tr
   } finally {
     await runtime.shutdown();
   }
+});
+
+test("Woo onboarding reads the sender record in the deployment environment", async (t) => {
+  const siteUrl = "https://merchant.example";
+  t.mock.method(WooInstallationConnectionService.prototype, "connect", async () => ({
+    installationId: "installation-1",
+    shopId: "shop-1",
+    canonicalSiteUrl: siteUrl,
+    credentialVersion: 1,
+    credential: Buffer.alloc(32, 7).toString("base64url"),
+    connection: "CREATED",
+  }));
+  const reads: unknown[] = [];
+  const transaction = {
+    platformConfiguration: {
+      async findUnique({ where }: { where: unknown }) {
+        reads.push(where);
+        return null;
+      },
+    },
+  };
+  const database = {
+    ...prisma,
+    async $transaction(work: (tx: typeof transaction) => Promise<unknown>) {
+      return work(transaction);
+    },
+  } as unknown as PrismaClient;
+  const { installation } = createWooRoutes({
+    prisma: database,
+    authenticator,
+    logger,
+    config: { ...config, environment: "production", deploymentEnvironment: "test" },
+  });
+  const request = Object.assign(
+    Readable.from([
+      JSON.stringify({
+        siteUrl,
+        attemptId: "550e8400-e29b-41d4-a716-446655440000",
+        bootstrapSecret: Buffer.alloc(32, 2).toString("base64url"),
+      }),
+    ]),
+    {
+      url: CONNECT_ROUTE_PATH,
+      method: "POST",
+      rawHeaders: ["Content-Type", "application/json"],
+    },
+  ) as unknown as IncomingMessage;
+  let statusCode: number | undefined;
+  const response = {
+    writeHead(status: number) { statusCode = status; },
+    setHeader() {},
+    end() {},
+  } as unknown as ServerResponse;
+  assert.equal(await installation.handle(request, response), true);
+  assert.equal(statusCode, 201);
+  assert.deepEqual(reads, [
+    { environment_key: { environment: "test", key: "messaging.sender" } },
+  ]);
 });

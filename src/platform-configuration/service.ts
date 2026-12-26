@@ -257,13 +257,14 @@ export function createApiPlatformConfigurationService(
       const key: ApiConfigurationKey = "messaging.sender";
       const value = await readSecret(key);
       if (
-        !isClosedObject(value, [
-          "accessToken",
-          "phoneNumberId",
-          "businessAccountId",
-        ]) ||
+        (!isClosedObject(value, ["accessToken", "businessAccountId"]) &&
+          !isClosedObject(value, [
+            "accessToken",
+            "phoneNumberId",
+            "businessAccountId",
+          ])) ||
         !requiredSecret(value.accessToken, 1, 8192) ||
-        !requiredSecret(value.phoneNumberId, 1, 191) ||
+        ("phoneNumberId" in value && !requiredSecret(value.phoneNumberId, 1, 191)) ||
         typeof value.businessAccountId !== "string" ||
         !/^\d{4,32}$/.test(value.businessAccountId)
       ) {
