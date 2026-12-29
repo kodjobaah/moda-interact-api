@@ -41,14 +41,16 @@ async function insertRecovery(input: {
   snapshot: unknown;
   completedAt?: Date | null;
   expiredAt?: Date | null;
+  messageSentAt?: Date;
 }) {
   await prisma.$executeRaw`
     INSERT INTO "commerce"."CheckoutRecovery"
       ("id", "shopId", "checkoutToken", "generation", "status", "completedAt", "expiredAt",
-       "lastExternalActivityAt", "checkoutUrl", "wooRestoreSnapshot", "updatedAt")
+       "lastExternalActivityAt", "checkoutUrl", "wooRestoreSnapshot", "messageSentAt", "updatedAt")
     VALUES (${input.id}, ${shopId}, ${input.checkoutToken}, ${input.generation}, CAST(${input.status} AS "commerce"."CheckoutRecoveryStatus"),
       ${input.completedAt ?? null}, ${input.expiredAt ?? null}, ${input.lastActivityAt},
-      ${storedUrl(input.id, input.token)}, CAST(${JSON.stringify(input.snapshot)} AS jsonb), CURRENT_TIMESTAMP)
+      ${storedUrl(input.id, input.token)}, CAST(${JSON.stringify(input.snapshot)} AS jsonb),
+      ${input.messageSentAt ?? null}, CURRENT_TIMESTAMP)
   `;
 }
 
@@ -473,6 +475,83 @@ test("PostgreSQL resolver query enforces latest generation and returns coupon co
     }),
     null,
   );
+
+  const firstLink = {
+    schemaVersion: "woo.restore.resolve.v1" as const,
+    recoveryId: "restore_first_sent_link",
+    token: token(20),
+  };
+  const repeatCheckoutKey = "reopen_first_whatsapp_checkout";
+  await insertRecovery({
+    id: firstLink.recoveryId,
+    token: firstLink.token,
+    checkoutToken: repeatCheckoutKey,
+    generation: 1,
+    status: "MESSAGE_SENT",
+    messageSentAt: now,
+    lastActivityAt: now,
+    snapshot: originalSnapshot,
+  });
+  const firstOpen = await resolver.resolve(principal, firstLink, true);
+  assert.deepEqual(firstOpen?.snapshot, originalSnapshot);
+  assert.equal(firstOpen?.initialMessageSent, true);
+  assert.equal(firstOpen?.checkoutAlreadyResumed, undefined);
+
+  await prisma.checkoutRecovery.update({
+    where: { id: firstLink.recoveryId },
+    data: { status: "CANCELLED" },
+  });
+  await prisma.checkoutRecoveryStatusHistory.create({
+    data: {
+      checkoutRecoveryId: firstLink.recoveryId,
+      fromStatus: "MESSAGE_SENT",
+      toStatus: "CANCELLED",
+      reason: "CHECKOUT_RESUMED",
+      source: "woocommerce.checkout",
+    },
+  });
+  const successorId = "restore_unsent_successor";
+  await insertRecovery({
+    id: successorId,
+    token: token(21),
+    checkoutToken: repeatCheckoutKey,
+    generation: 2,
+    status: "DETECTED",
+    lastActivityAt: now,
+    snapshot: { ...originalSnapshot, lines: [{ productId: "202", quantity: 1 }] },
+  });
+
+  assert.equal(await resolver.resolve(principal, firstLink), null);
+  const secondOpen = await resolver.resolve(principal, firstLink, true);
+  assert.equal(secondOpen?.recoveryId, firstLink.recoveryId);
+  assert.equal(secondOpen?.checkoutKey, repeatCheckoutKey);
+  assert.deepEqual(secondOpen?.snapshot, originalSnapshot);
+  assert.equal(secondOpen?.checkoutAlreadyResumed, true);
+  assert.equal(secondOpen?.initialMessageSent, true);
+  assert.equal(
+    await resolver.resolve(principal, { ...firstLink, token: token(21) }, true),
+    null,
+  );
+
+  await prisma.checkoutRecovery.update({
+    where: { id: successorId },
+    data: { status: "COMPLETED", completedAt: now },
+  });
+  assert.equal(await resolver.resolve(principal, firstLink, true), null);
+  await prisma.checkoutRecovery.update({
+    where: { id: successorId },
+    data: { status: "CANCELLED", completedAt: null, messageSentAt: now },
+  });
+  await insertRecovery({
+    id: "restore_unsent_third_cycle",
+    token: token(22),
+    checkoutToken: repeatCheckoutKey,
+    generation: 3,
+    status: "DETECTED",
+    lastActivityAt: now,
+    snapshot: originalSnapshot,
+  });
+  assert.equal(await resolver.resolve(principal, firstLink, true), null);
 
   // The restored checkout must never inherit the failed attempt's promise.
   // Seed the same exact compensation lineage and historical dispatch evidence

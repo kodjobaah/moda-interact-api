@@ -62,7 +62,9 @@ export class WooRecoveryRestoreService {
       })
     | null
   > {
-    const recovery = await this.readRecovery(principal, request);
+    const recovery = await this.readRecovery(principal, request, {
+      allowResumedCheckout,
+    });
     const now = this.now();
     const lifetimeDays = validateRecoveryLifetimeDays(
       recovery.checkoutRecoveryLifetimeDays,
@@ -92,7 +94,9 @@ export class WooRecoveryRestoreService {
       conversationId: recovery.conversationId,
     });
 
-    const current = await this.readRecovery(principal, request);
+    const current = await this.readRecovery(principal, request, {
+      allowResumedCheckout,
+    });
     const currentNow = this.now();
     const currentLifetimeDays = validateRecoveryLifetimeDays(
       current.checkoutRecoveryLifetimeDays,
@@ -143,11 +147,9 @@ export class WooRecoveryRestoreService {
     principal: ResolvePrincipal,
     request: WooRestoreBillingPhoneRequest,
   ): Promise<string | null> {
-    const recovery = await this.readRecovery(
-      principal,
-      request,
-      request.checkoutKey,
-    );
+    const recovery = await this.readRecovery(principal, request, {
+      checkoutKey: request.checkoutKey,
+    });
     const lifetimeDays = validateRecoveryLifetimeDays(
       recovery.checkoutRecoveryLifetimeDays,
     );
@@ -184,13 +186,45 @@ export class WooRecoveryRestoreService {
   private async readRecovery(
     principal: ResolvePrincipal,
     request: Pick<WooRestoreResolveRequestV1, "recoveryId">,
-    checkoutKey?: string,
+    { checkoutKey, allowResumedCheckout = false }: {
+      checkoutKey?: string;
+      allowResumedCheckout?: boolean;
+    },
   ): Promise<RecoveryRow> {
     const latestGeneration = Prisma.sql`cr."generation" = (
       SELECT MAX(latest."generation")
       FROM "commerce"."CheckoutRecovery" latest
       WHERE latest."shopId" = cr."shopId" AND latest."checkoutToken" = cr."checkoutToken"
     )`;
+    let checkoutScope = latestGeneration;
+    if (checkoutKey !== undefined) {
+      checkoutScope = Prisma.sql`cr."checkoutToken" = ${checkoutKey}`;
+    } else if (allowResumedCheckout) {
+      // Keep the sent link on its own basket while its successor awaits outreach.
+      // The cancellation reason and token are still verified against that row.
+      checkoutScope = Prisma.sql`(${latestGeneration} OR (
+        cr."status" = 'CANCELLED'
+        AND cr."messageSentAt" IS NOT NULL
+        AND (
+          SELECT successor."status" = 'DETECTED'
+          FROM "commerce"."CheckoutRecovery" successor
+          WHERE successor."shopId" = cr."shopId"
+            AND successor."checkoutToken" = cr."checkoutToken"
+            AND successor."generation" > cr."generation"
+          ORDER BY successor."generation" DESC
+          LIMIT 1
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM "commerce"."CheckoutRecovery" newer
+          WHERE newer."shopId" = cr."shopId"
+            AND newer."checkoutToken" = cr."checkoutToken"
+            AND newer."generation" > cr."generation"
+            AND (newer."messageSentAt" IS NOT NULL
+              OR newer."completedAt" IS NOT NULL
+              OR newer."expiredAt" IS NOT NULL)
+        )
+      ))`;
+    }
     const phoneEvidence =
       checkoutKey === undefined
         ? Prisma.empty
@@ -228,7 +262,7 @@ export class WooRecoveryRestoreService {
       LEFT JOIN "commerce"."CheckoutRecovery" cr
         ON cr."id" = ${request.recoveryId}
         AND cr."shopId" = ${principal.shopId}
-        AND ${checkoutKey === undefined ? latestGeneration : Prisma.sql`cr."checkoutToken" = ${checkoutKey}`}
+         AND ${checkoutScope}
       LEFT JOIN "commerce"."Shop" s ON s."id" = cr."shopId"
       LEFT JOIN "woocommerce"."WooCommerceInstallation" i
         ON i."shopId" = s."id" AND i."id" = ${principal.installationId}
