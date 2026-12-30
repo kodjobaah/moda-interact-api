@@ -409,6 +409,56 @@ test(
       assert.equal(concurrentResult.controlRevision, 1);
       await assertPendingInvalidated(db, concurrentConversation.id, 2);
 
+      await db.shopSettings.upsert({
+        where: { shopId: first.id },
+        create: { shopId: first.id, aiResponseDelayMinutes: 7 },
+        update: { aiResponseDelayMinutes: 7 },
+      });
+      const shopperReadyAt = new Date(
+        Date.parse(concurrentResult.controlChangedAt!) + 1,
+      );
+      const shopperHeld = pending();
+      const shopperReady = pending();
+      const shopperWrite = db.$transaction(async (tx) => {
+        await tx.conversation.update({
+          where: { id: concurrentConversation.id },
+          data: {
+            inboundVersion: 3,
+            lastProcessedVersion: 3,
+            lastInboundAt: shopperReadyAt,
+          },
+        });
+        shopperReady.release();
+        await shopperHeld.promise;
+      });
+      await shopperReady.promise;
+      const handback = service.change(
+        principal, concurrentConversation.id, allowed("AI", 1),
+      );
+      shopperHeld.release();
+      await shopperWrite;
+      const handedBack = await handback;
+      assert.equal(handedBack.controlRevision, 2);
+      const pendingAfterHandback = await db.conversation.findUniqueOrThrow({
+        where: { id: concurrentConversation.id },
+      });
+      assert.equal(pendingAfterHandback.inboundVersion, 3);
+      assert.equal(pendingAfterHandback.lastProcessedVersion, 2);
+      assert.equal(pendingAfterHandback.pendingAiControlRevision, 2);
+      assert.equal(pendingAfterHandback.pendingAiDelayMinutes, 7);
+      assert.deepEqual(pendingAfterHandback.pendingTurnStartedAt, shopperReadyAt);
+      assert.deepEqual(
+        pendingAfterHandback.pendingAiNotBeforeAt,
+        new Date(shopperReadyAt.getTime() + 7 * 60_000),
+      );
+      await service.change(principal, concurrentConversation.id, allowed("AI", 2));
+      assert.deepEqual(
+        await db.conversation.findUniqueOrThrow({
+          where: { id: concurrentConversation.id },
+        }),
+        pendingAfterHandback,
+      );
+
       await assert.rejects(
         () => service.change(principal, foreign.id, allowed("HUMAN", 0)),
         ConversationControlNotFoundError,

@@ -34,6 +34,7 @@ interface ConversationRow {
   controlMode: ConversationControlTarget;
   controlRevision: number;
   controlChangedAt: Date | null;
+  lastInboundAt: Date | null;
   inboundVersion: number;
 }
 
@@ -96,7 +97,7 @@ export class MerchantConversationControlService {
             ConversationRow[]
           >`SELECT c."id", c."shopId", c."checkoutRecoveryId",
           c."type"::text AS "type", c."controlMode"::text AS "controlMode",
-          c."controlRevision", c."controlChangedAt", c."inboundVersion"
+          c."controlRevision", c."controlChangedAt", c."inboundVersion", c."lastInboundAt"
           FROM "whatsapp"."Conversation" c
           INNER JOIN "commerce"."CheckoutRecovery" r ON r."id"=c."checkoutRecoveryId"
           WHERE c."id"=${conversationId} AND r."shopId"=${principal.shopId}
@@ -147,7 +148,18 @@ export class MerchantConversationControlService {
           if (!Number.isFinite(instant))
             throw new ConversationControlIntegrityError();
           const previousTime = current.controlChangedAt?.getTime() ?? -Infinity;
-          const occurredAt = new Date(Math.max(instant, previousTime + 1));
+          const occurredAt = new Date(
+            Math.max(instant, previousTime + 1, current.lastInboundAt?.getTime() ?? -Infinity),
+          );
+          const pendingAt = input.targetMode === "AI"
+            ? await unansweredMerchantInbound(tx, principal.shopId, current)
+            : null;
+          const delayMinutes = pendingAt
+            ? (await tx.shopSettings.findUnique({
+                where: { shopId: principal.shopId },
+                select: { aiResponseDelayMinutes: true },
+              }))?.aiResponseDelayMinutes ?? 0
+            : null;
           const changed = await tx.conversation.updateMany({
             where: {
               id: current.id,
@@ -159,13 +171,18 @@ export class MerchantConversationControlService {
               controlMode: input.targetMode,
               controlRevision: { increment: 1 },
               controlChangedAt: occurredAt,
-              pendingTurnStartedAt: null,
-              pendingAiNotBeforeAt: null,
-              pendingAiControlRevision: null,
-              pendingAiDelayMinutes: null,
+              pendingTurnStartedAt: pendingAt,
+              pendingAiNotBeforeAt: pendingAt && delayMinutes !== null
+                ? new Date(pendingAt.getTime() + delayMinutes * 60_000)
+                : null,
+              pendingAiControlRevision: pendingAt ? current.controlRevision + 1 : null,
+              pendingAiDelayMinutes: delayMinutes,
               processingInboundVersion: null,
               processingStartedAt: null,
-              lastProcessedVersion: current.inboundVersion,
+              processingLeaseExpiresAt: null,
+              lastProcessedVersion: pendingAt
+                ? current.inboundVersion - 1
+                : current.inboundVersion,
             },
           });
           if (changed.count !== 1)
@@ -206,4 +223,49 @@ export class MerchantConversationControlService {
       throw error;
     }
   }
+}
+
+async function unansweredMerchantInbound(
+  tx: Prisma.TransactionClient,
+  shopId: string,
+  current: ConversationRow,
+): Promise<Date | null> {
+  const { id, lastInboundAt, controlChangedAt, controlRevision, inboundVersion } = current;
+  if (!inboundVersion || !lastInboundAt || !controlChangedAt || lastInboundAt <= controlChangedAt)
+    return null;
+
+  // Compare when the merchant requested the reply, before any provider delay.
+  // An older reply being acknowledged now does not cover a newer inbound.
+  const reply = await tx.merchantConversationSendCommand.findFirst({
+    where: {
+      shopId,
+      conversationId: id,
+      expectedControlRevision: controlRevision,
+      acceptedAt: { gte: lastInboundAt },
+      OR: [
+        { state: "SENT" },
+        {
+          state: { in: ["DISPATCH_ADMITTED", "UNKNOWN"] },
+          OR: [
+            {
+              outboundMessage: {
+                deliveryParts: {
+                  some: {
+                    role: "ANSWER",
+                    state: { in: ["ADMITTED", "ACKNOWLEDGED", "DELIVERED", "READ", "UNKNOWN"] },
+                  },
+                },
+              },
+            },
+            {
+              providerDispatchKey: { not: null },
+              outboundMessage: { deliveryParts: { none: {} } },
+            },
+          ],
+        },
+      ],
+    },
+    select: { id: true },
+  });
+  return reply ? null : lastInboundAt;
 }
