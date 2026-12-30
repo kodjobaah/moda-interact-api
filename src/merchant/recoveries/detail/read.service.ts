@@ -38,6 +38,7 @@ import {
   RecoveryDeliveryIntegrityError,
 } from "./delivery-read.js";
 import type { RecoveryDeliveryProjection } from "./delivery-projection.js";
+import { merchantReplyMaxLength } from "./merchant-reply-limit.js";
 
 const recoverySelect = {
   id: true,
@@ -45,6 +46,8 @@ const recoverySelect = {
   shopId: true,
   customerId: true,
   checkoutToken: true,
+  checkoutUrl: true,
+  shop: { select: { domain: true, defaultLanguageTag: true, brand: { select: { brandName: true } } } },
   totalPrice: true,
   currency: true,
   lineItems: true,
@@ -63,6 +66,7 @@ const recoverySelect = {
       checkoutRecoveryId: true,
       controlMode: true,
       controlRevision: true,
+      languageTag: true,
     },
   },
   outreachAttempts: {
@@ -204,6 +208,7 @@ export class MerchantRecoveryDetailService {
     includeCancellationReason = false,
     includeCustomerPhone = false,
     includeNativeCheckoutKey = false,
+    includeMerchantReplyLimit = false,
   ): Promise<RecoveryDetailSummary | null> {
     return this.withOwned(
       principal,
@@ -245,6 +250,25 @@ export class MerchantRecoveryDetailService {
             now,
           ),
         ]);
+        const replyLimit = includeMerchantReplyLimit &&
+          conversation?.controlMode === "HUMAN" &&
+          conversation.windowExpiresAt && Date.parse(conversation.windowExpiresAt) > now.getTime() &&
+          restriction?.status !== "SUSPENDED"
+          ? await tx.whatsAppConversationWrapperActiveSlot.findMany({
+              where: { audience: "SHARED" },
+              include: { definition: { include: { locales: true } } },
+            }).then((slots) => merchantReplyMaxLength({
+              shopId: principal.shopId,
+              conversationId: conversation.id,
+              shopDomain: owned.shop.domain,
+              checkoutUrl: owned.checkoutUrl,
+              brandName: owned.shop.brand?.brandName ?? null,
+              customerFirstName: contact.firstName,
+              conversationLanguageTag: owned.conversation?.languageTag ?? null,
+              merchantLanguageTag: owned.shop.defaultLanguageTag,
+              slots,
+            }))
+          : undefined;
         const value = recoveryValue(owned.totalPrice, owned.currency);
         return {
           schemaVersion: 1,
@@ -262,7 +286,9 @@ export class MerchantRecoveryDetailService {
             : {}),
           value,
           basket: recoveryBasket(owned.lineItems, value, owned.currency),
-          conversation,
+          conversation: conversation && replyLimit !== undefined
+            ? { ...conversation, merchantReplyMaxLength: replyLimit }
+            : conversation,
           ...humanMessagingProjection(restriction?.status ?? null),
           customer: owned.customer
             ? {

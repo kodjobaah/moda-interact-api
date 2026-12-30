@@ -50,6 +50,7 @@ export interface RecoveryConversationDetail {
   controlRevision: number;
   lastInboundAt: string | null;
   windowExpiresAt: string | null;
+  merchantReplyMaxLength?: number;
   followUp: {
     sequence2Used: boolean;
     initiatedBy: "HUMAN" | "AGENT" | "AUTOMATION" | null;

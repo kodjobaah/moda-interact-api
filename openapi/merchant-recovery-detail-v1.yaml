@@ -107,6 +107,11 @@ components:
         controlRevision: { type: integer, minimum: 0 }
         lastInboundAt: { type: [string, "null"], format: date-time }
         windowExpiresAt: { type: [string, "null"], format: date-time }
+        merchantReplyMaxLength:
+          type: integer
+          minimum: 0
+          maximum: 4000
+          description: Maximum draft length including space reserved for the WhatsApp reply layout. Zero means the layout is unavailable.
         followUp:
           type: object
           additionalProperties: false
@@ -372,6 +377,11 @@ paths:
           in: header
           schema: { type: string, const: "1" }
           description: Include the checkout reference used for a local WooCommerce billing email lookup.
+        - name: X-Moda-Merchant-Reply-Limit
+          in: header
+          required: false
+          schema: { type: string, enum: ["1"] }
+          description: Requests the merchant reply draft limit for an open human conversation.
       responses:
         "200":
           description: Recovery summary

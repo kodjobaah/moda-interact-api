@@ -118,6 +118,7 @@ export function createMerchantRecoveryDetailRoute(options: {
                       request.headers?.["x-moda-recovery-customer-phone"] ===
                         "1",
                       request.headers?.["x-moda-recovery-native-email"] === "1",
+                      request.headers?.["x-moda-merchant-reply-limit"] === "1",
                     );
         if (result === null) {
           send(response, 404, { error: "not_found" });

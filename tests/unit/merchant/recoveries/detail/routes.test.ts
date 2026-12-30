@@ -109,6 +109,7 @@ function setup({
   result,
 }: { authError?: Error; serviceError?: Error; result?: unknown } = {}) {
   const calls: string[] = [];
+  const replyLimitRequests: boolean[] = [];
   const instance = createMerchantRecoveryDetailRoute({
     authenticator: {
       authenticate: async () => {
@@ -118,10 +119,15 @@ function setup({
       },
     } as never,
     service: {
-      summary: async () => {
+      summary: async (...[, , , , , includeReplyLimit]: unknown[]) => {
         calls.push("summary");
+        replyLimitRequests.push(includeReplyLimit === true);
         if (serviceError) throw serviceError;
-        return result === undefined ? summary : result;
+        return result === undefined
+          ? includeReplyLimit === true
+            ? { ...summary, conversation: { ...summary.conversation, merchantReplyMaxLength: 3650 } }
+            : summary
+          : result;
       },
       messages: async () => {
         calls.push("messages");
@@ -146,8 +152,28 @@ function setup({
     } as never,
     logger: { info: () => {}, warn: () => {}, error: () => {} } as never,
   });
-  return { instance, calls };
+  return { instance, calls, replyLimitRequests };
 }
+
+test("includes the length only when the client opts in to the reply limit", async () => {
+  const { instance, replyLimitRequests } = setup();
+  const path = "/v1/merchant/recoveries/rec_1";
+  const legacy = response();
+  await instance.handle(request(path), legacy.output);
+  assert.deepEqual(legacy.result().body.conversation, summary.conversation);
+
+  const updated = response();
+  const input = Object.assign(request(path), {
+    headers: { "x-moda-merchant-reply-limit": "1" },
+  });
+  await instance.handle(input, updated.output);
+  assert.equal(updated.result().status, 200);
+  assert.deepEqual(updated.result().body.conversation, {
+    ...summary.conversation,
+    merchantReplyMaxLength: 3650,
+  });
+  assert.deepEqual(replyLimitRequests, [false, true]);
+});
 
 test("three authenticated read paths return private, bounded JSON", async () => {
   for (const [path, expected] of [

@@ -102,6 +102,7 @@ function isConversation(value: unknown): boolean {
       "lastInboundAt",
       "windowExpiresAt",
       "followUp",
+      ...(Object.hasOwn(value, "merchantReplyMaxLength") ? ["merchantReplyMaxLength"] : []),
     ]) ||
     !ID.test(String(value.id)) ||
     !["AI", "HUMAN"].includes(value.controlMode as string) ||
@@ -109,6 +110,9 @@ function isConversation(value: unknown): boolean {
     (value.controlRevision as number) < 0 ||
     !isDateOrNull(value.lastInboundAt) ||
     !isDateOrNull(value.windowExpiresAt) ||
+    (Object.hasOwn(value, "merchantReplyMaxLength") &&
+      (!Number.isSafeInteger(value.merchantReplyMaxLength) ||
+        Number(value.merchantReplyMaxLength) < 0 || Number(value.merchantReplyMaxLength) > 4000)) ||
     !isObject(value.followUp) ||
     !hasKeys(value.followUp, ["sequence2Used", "initiatedBy"])
   )
