@@ -535,6 +535,26 @@ test("PostgreSQL resolver query enforces latest generation and returns coupon co
 
   await prisma.checkoutRecovery.update({
     where: { id: successorId },
+    data: { status: "CANCELLED" },
+  });
+  assert.equal(await resolver.resolve(principal, firstLink, true), null);
+  await prisma.checkoutRecoveryStatusHistory.create({
+    data: {
+      checkoutRecoveryId: successorId,
+      fromStatus: "DETECTED",
+      toStatus: "CANCELLED",
+      reason: "CHECKOUT_RESUMED",
+      source: "woocommerce.checkout",
+    },
+  });
+  const guestReplay = await resolver.resolve(principal, firstLink, true);
+  assert.equal(guestReplay?.recoveryId, firstLink.recoveryId);
+  assert.equal(guestReplay?.checkoutKey, repeatCheckoutKey);
+  assert.deepEqual(guestReplay?.snapshot, originalSnapshot);
+  assert.equal(guestReplay?.checkoutAlreadyResumed, true);
+
+  await prisma.checkoutRecovery.update({
+    where: { id: successorId },
     data: { status: "COMPLETED", completedAt: now },
   });
   assert.equal(await resolver.resolve(principal, firstLink, true), null);

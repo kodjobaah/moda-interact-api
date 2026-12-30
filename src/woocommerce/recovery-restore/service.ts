@@ -200,20 +200,32 @@ export class WooRecoveryRestoreService {
     if (checkoutKey !== undefined) {
       checkoutScope = Prisma.sql`cr."checkoutToken" = ${checkoutKey}`;
     } else if (allowResumedCheckout) {
-      // Keep the sent link on its own basket while its successor awaits outreach.
-      // The cancellation reason and token are still verified against that row.
+      // Reopening checkout can cancel a successor without replacing the sent link.
+      // Any newer send, completion, or expiry still invalidates the older link.
       checkoutScope = Prisma.sql`(${latestGeneration} OR (
         cr."status" = 'CANCELLED'
         AND cr."messageSentAt" IS NOT NULL
-        AND (
+        AND COALESCE((
           SELECT successor."status" = 'DETECTED'
           FROM "commerce"."CheckoutRecovery" successor
           WHERE successor."shopId" = cr."shopId"
             AND successor."checkoutToken" = cr."checkoutToken"
             AND successor."generation" > cr."generation"
+            AND NOT (
+              successor."status" = 'CANCELLED'
+              AND COALESCE((
+                SELECT history."reason" = 'CHECKOUT_RESUMED'
+                       AND history."source" = 'woocommerce.checkout'
+                FROM "commerce"."CheckoutRecoveryStatusHistory" history
+                WHERE history."checkoutRecoveryId" = successor."id"
+                  AND history."toStatus" = 'CANCELLED'
+                ORDER BY history."occurredAt" DESC, history."id" DESC
+                LIMIT 1
+              ), FALSE)
+            )
           ORDER BY successor."generation" DESC
           LIMIT 1
-        )
+        ), TRUE)
         AND NOT EXISTS (
           SELECT 1 FROM "commerce"."CheckoutRecovery" newer
           WHERE newer."shopId" = cr."shopId"
