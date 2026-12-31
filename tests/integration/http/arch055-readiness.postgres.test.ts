@@ -9,6 +9,7 @@ import { createLogger } from "@modainteract/moda-interact-shared/logging";
 import {
   createDatabase,
   createReadinessClient,
+  runReadinessQuery,
 } from "../../../src/database.js";
 import { loadRuntimeConfig } from "../../../src/runtime-config.js";
 import { createApiRuntime } from "../../../src/server.js";
@@ -78,7 +79,10 @@ test(
     `;
       assert.equal(sessions[0]?.count, 1);
       const acquireStart = performance.now();
-      await assert.rejects(readiness.$queryRaw`SELECT 1`, { code: "P2024" });
+      await assert.rejects(
+        runReadinessQuery(readiness, readiness.$queryRaw`SELECT 1`),
+        { code: "P2024" },
+      );
       const acquireMs = performance.now() - acquireStart;
       assert.ok(
         acquireMs < 5000,
@@ -86,21 +90,27 @@ test(
       );
       release.resolve();
       await holding;
-      const settings = await readiness.$queryRaw<
-        Array<{ statement_timeout: string; lock_timeout: string }>
-      >`
-      SELECT current_setting('statement_timeout') AS statement_timeout,
-        current_setting('lock_timeout') AS lock_timeout
-    `;
+      const readSettings = () =>
+        readiness.$queryRaw<
+          Array<{ statement_timeout: string; lock_timeout: string }>
+        >`
+          SELECT current_setting('statement_timeout') AS statement_timeout,
+            current_setting('lock_timeout') AS lock_timeout
+        `;
+      const settings = await runReadinessQuery(readiness, readSettings());
       assert.equal(settings[0]?.statement_timeout, "500ms");
       assert.equal(
         settings[0]?.lock_timeout,
         "7s",
         "existing startup options must be preserved",
       );
+      assert.equal((await readSettings())[0]?.statement_timeout, "0");
       const queryStart = performance.now();
       let querySettled = false;
-      const query = readiness.$queryRaw`SELECT 1 FROM pg_sleep(8)`.then(
+      const query = runReadinessQuery(
+        readiness,
+        readiness.$queryRaw`SELECT 1 FROM pg_sleep(8)`,
+      ).then(
         () => {
           querySettled = true;
           throw new Error(
@@ -170,7 +180,7 @@ test(
         "PostgreSQL must cancel the query before socket_timeout",
       );
       const backendRecoveryMs = performance.now() - queryStart;
-      await readiness.$queryRaw`SELECT 1`;
+      await runReadinessQuery(readiness, readiness.$queryRaw`SELECT 1`);
       console.log(
         JSON.stringify({
           profile: "readiness-pool-and-statement",

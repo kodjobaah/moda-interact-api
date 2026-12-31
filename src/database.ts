@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
 
 export interface ReadinessDatabase {
   probe(): Promise<void>;
@@ -19,12 +19,19 @@ export function createReadinessClient(databaseUrl: string): PrismaClient {
   ]) {
     url.searchParams.set(key, "1");
   }
-  const existingOptions = url.searchParams.get("options")?.trim();
-  const options = [existingOptions, "-c statement_timeout=500ms"]
-    .filter(Boolean)
-    .join(" ");
-  url.searchParams.set("options", options);
   return new PrismaClient({ datasources: { db: { url: url.toString() } } });
+}
+
+export async function runReadinessQuery<T>(
+  client: PrismaClient,
+  query: Prisma.PrismaPromise<T>,
+): Promise<T> {
+  // Apply the timeout on the backend assigned to this transaction by PgBouncer.
+  const [, result] = await client.$transaction([
+    client.$queryRaw`SELECT set_config('statement_timeout', '500ms', true)`,
+    query,
+  ]);
+  return result;
 }
 
 export function createDatabase(databaseUrl: string): ApiDatabase {
@@ -38,7 +45,7 @@ export function createDatabase(databaseUrl: string): ApiDatabase {
   return {
     prisma,
     async probe() {
-      await readiness.$queryRaw`SELECT 1`;
+      await runReadinessQuery(readiness, readiness.$queryRaw`SELECT 1`);
     },
     async disconnect() {
       const results = await Promise.allSettled([
